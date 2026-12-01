@@ -1,16 +1,6 @@
 name: Android CI
 
 on:
-  push:
-    branches: [ main ]
-    paths-ignore:
-      - '**.md'
-      - 'LICENSE'
-      - 'assets/**'
-      - 'Screenshots/**'
-      - 'fastlane/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/dependabot.yml'
   pull_request:
     branches: [ main ]
     paths-ignore:
@@ -21,6 +11,7 @@ on:
       - 'fastlane/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/dependabot.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read

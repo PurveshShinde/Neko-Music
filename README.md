@@ -24,11 +24,11 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 ## Direct Download
 
 <p align="center">
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.0.5-universal.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.1.5-universal.apk">
     <img src="https://img.shields.io/badge/Direct_Download-Universal_APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download Universal APK" />
   </a>
   &nbsp;&nbsp;
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.0.5-arm64.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.1.5-arm64.apk">
     <img src="https://img.shields.io/badge/Direct_Download-ARM64_APK-blue?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download ARM64 APK" />
   </a>
   &nbsp;&nbsp;
@@ -178,8 +178,8 @@ Pre-built APKs for supported architectures are available via direct download bel
 
 | Package | Direct Download | Target Architecture | Size |
 | :--- | :--- | :--- | :--- |
-| **Universal APK** | [**Download Universal APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.0.5-universal.apk) | All Android devices (ARM64, ARMv7, x86, x86_64) | ~59 MB |
-| **ARM64 APK** | [**Download ARM64 APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.0.5-arm64.apk) | Modern 64-bit devices (recommended) | ~30 MB |
+| **Universal APK** | [**Download Universal APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.1.5-universal.apk) | All Android devices (ARM64, ARMv7, x86, x86_64) | ~59 MB |
+| **ARM64 APK** | [**Download ARM64 APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.1.5-arm64.apk) | Modern 64-bit devices (recommended) | ~30 MB |
 
 > 💡 **Tip:** For prerequisites, SDK/NDK configuration, signing keys, and step-by-step building from source, refer to **[SETUP.md](SETUP.md)**. For contribution guidelines and pull requests, see **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
