@@ -43,8 +43,6 @@ import neko.music.app.ui.screens.playlist.LocalPlaylistScreen
 import neko.music.app.ui.screens.playlist.OnlinePlaylistScreen
 import neko.music.app.ui.screens.playlist.SpotifyPlaylistDetailScreen
 import neko.music.app.ui.screens.playlist.TopPlaylistScreen
-import neko.music.app.ui.screens.recognition.RecognitionHistoryScreen
-import neko.music.app.ui.screens.recognition.RecognitionScreen
 import neko.music.app.ui.screens.search.OnlineSearchResult
 import neko.music.app.ui.screens.search.SearchScreen
 import neko.music.app.ui.screens.settings.AboutScreen
@@ -599,9 +597,8 @@ fun NavGraphBuilder.navigationBuilder(
 
   dialog("equalizer") { EqScreen(navController = navController) }
 
-  composable("recognition") { RecognitionScreen(navController) }
+  composable(Screens.Podcasts.route) { PodcastsScreen(navController) }
 
-  composable("recognition_history") { RecognitionHistoryScreen(navController) }
   composable("settings/changelog") { ChangelogScreen(navController, scrollBehavior) }
   composable("settings/commits") { CommitScreen(navController, scrollBehavior) }
   composable("generate") { GenerateScreen(navController) }

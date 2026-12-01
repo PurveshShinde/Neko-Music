@@ -258,7 +258,6 @@ class MainActivity : ComponentActivity() {
     private const val EXTRA_VOICE_REQUEST_HANDLED = "neko.music.voice_request_handled"
     const val ACTION_SEARCH = "neko.music.app.action.SEARCH"
     const val ACTION_LIBRARY = "neko.music.app.action.LIBRARY"
-    const val ACTION_RECOGNITION = "neko.music.app.action.RECOGNITION"
     const val ACTION_NOW_PLAYING = "neko.music.app.action.NOW_PLAYING"
     const val ACTION_QUEUE = "neko.music.app.action.QUEUE"
     const val ACTION_OUTPUT_SWITCHER = "neko.music.app.action.OUTPUT_SWITCHER"
@@ -266,7 +265,6 @@ class MainActivity : ComponentActivity() {
     const val ACTION_LYRICS = "neko.music.app.action.LYRICS"
     const val ACTION_MEDIA_OUTPUT = "com.android.settings.panel.action.MEDIA_OUTPUT"
     const val EXTRA_MEDIA_OUTPUT_PACKAGE_NAME = "com.android.settings.panel.extra.PACKAGE_NAME"
-    const val EXTRA_AUTO_START_RECOGNITION = "auto_start_recognition"
   }
 
   @Inject lateinit var database: MusicDatabase
@@ -361,7 +359,6 @@ class MainActivity : ComponentActivity() {
     setIntent(intent)
     if (::navController.isInitialized) {
       handleDeepLinkIntent(intent, navController)
-      handleRecognitionIntent(intent, navController)
       handleAssistantSearchIntent(intent, navController)
     } else {
       pendingIntent = intent
@@ -549,6 +546,12 @@ class MainActivity : ComponentActivity() {
     var availableUpdateSize by remember {
       androidx.compose.runtime.mutableStateOf<String?>(null)
     }
+    var availableUpdateRequiresMigration by remember {
+      androidx.compose.runtime.mutableStateOf(false)
+    }
+    var availableUpdateReleaseUrl by remember {
+      androidx.compose.runtime.mutableStateOf("")
+    }
     var whatsNewInfo by remember {
       androidx.compose.runtime.mutableStateOf<neko.music.app.echomusic.updater.WhatsNewInfo?>(
         null
@@ -624,7 +627,7 @@ class MainActivity : ComponentActivity() {
         delay(2000L)
         checkForUpdate(
           context = context,
-          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl ->
+          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
             val currentVersion = BuildConfig.VERSION_NAME
             Log.d(
               "UpdateCheck",
@@ -635,15 +638,20 @@ class MainActivity : ComponentActivity() {
             if (isAvailable) {
               val dismissedVersion =
                 neko.music.app.echomusic.updater.getDismissedUpdateVersion(context)
-              val cleanLatest = latestVersion.removePrefix("v").removePrefix("b").trim()
-              val cleanDismissed = dismissedVersion.removePrefix("v").removePrefix("b").trim()
-
-              if (cleanLatest != cleanDismissed) {
+              if (
+                neko.music.app.config.NekoUpdateConfig.shouldShowUpdatePrompt(
+                  currentVersion = currentVersion,
+                  latestVersion = latestVersion,
+                  dismissedVersion = dismissedVersion,
+                )
+              ) {
                 availableUpdateVersion = latestVersion
                 availableUpdateChangelog = changelog
                 availableUpdateDescription = description
                 availableUpdateSize = size
                 availableUpdateApkUrl = apkUrl
+                availableUpdateRequiresMigration = requiresManualMigration
+                availableUpdateReleaseUrl = releaseUrl
                 showUpdateDialog = true
               }
             }
@@ -762,6 +770,13 @@ class MainActivity : ComponentActivity() {
           description = availableUpdateDescription,
           apkUrl = availableUpdateApkUrl,
           fileSize = availableUpdateSize,
+          requiresManualMigration = availableUpdateRequiresMigration,
+          releaseUrl = availableUpdateReleaseUrl,
+          onOpenBackupRestore = {
+            if (::navController.isInitialized) {
+              navController.navigate("settings/backup_restore") { launchSingleTop = true }
+            }
+          },
           onDismiss = {
             neko.music.app.echomusic.updater.saveDismissedUpdateVersion(
               context,
@@ -889,6 +904,7 @@ class MainActivity : ComponentActivity() {
         val topLevelScreens = remember {
           listOf(
             Screens.Home.route,
+            Screens.Podcasts.route,
             Screens.Library.route,
             Screens.ListenTogether.route,
             "settings",
@@ -1028,16 +1044,6 @@ class MainActivity : ComponentActivity() {
           playerConnection?.shuffleModeEnabled?.collectAsState()
             ?: remember { mutableStateOf(false) }
 
-        val onMusicRecognitionClick: (() -> Unit) =
-          remember(navController, playerBottomSheetState) {
-            {
-              if (playerBottomSheetState.isExpanded) {
-                playerBottomSheetState.collapseSoft()
-              }
-              navController.navigate("recognition") { launchSingleTop = true }
-            }
-          }
-
         val mediaMetadata by
           playerConnection?.mediaMetadata?.collectAsState() ?: remember { mutableStateOf(null) }
         val hasDockedPlayerAccessory =
@@ -1142,7 +1148,6 @@ class MainActivity : ComponentActivity() {
           }
           if (pendingIntent != null) {
             handleDeepLinkIntent(pendingIntent!!, navController)
-            handleRecognitionIntent(pendingIntent!!, navController)
             handleAssistantSearchIntent(pendingIntent!!, navController)
             pendingIntent = null
           } else if (
@@ -1150,8 +1155,6 @@ class MainActivity : ComponentActivity() {
               (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND)
           ) {
             handleDeepLinkIntent(intent, navController)
-          } else if (intent != null && intent.action == ACTION_RECOGNITION) {
-            handleRecognitionIntent(intent, navController)
           } else if (
             intent != null &&
               intent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
@@ -1168,8 +1171,6 @@ class MainActivity : ComponentActivity() {
                 newIntent.action == Intent.ACTION_VIEW || newIntent.action == Intent.ACTION_SEND
               ) {
                 handleDeepLinkIntent(newIntent, navController)
-              } else if (newIntent.action == ACTION_RECOGNITION) {
-                handleRecognitionIntent(newIntent, navController)
               } else if (
                 newIntent.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
               ) {
@@ -1185,6 +1186,7 @@ class MainActivity : ComponentActivity() {
           when (navBackStackEntry?.destination?.route) {
             Screens.Home.route -> "Neko Music"
             Screens.Search.route -> stringResource(R.string.search)
+            Screens.Podcasts.route -> stringResource(R.string.filter_podcasts)
             Screens.Library.route -> stringResource(R.string.filter_library)
             Screens.ListenTogether.route -> stringResource(R.string.together)
             else -> ""
@@ -1516,8 +1518,6 @@ class MainActivity : ComponentActivity() {
                       pureBlack = pureBlack,
                       showPlayerAccessory = hasDockedPlayerAccessory,
                       onAccessoryClick = { playerBottomSheetState.expandSoft() },
-                      onMusicRecognitionClick = onMusicRecognitionClick,
-                      musicRecognitionContentDescription = stringResource(R.string.recognition),
                       onSearchLongClick = onRailSearchLongClick,
                       modifier =
                         Modifier.align(Alignment.BottomCenter)
@@ -1558,8 +1558,6 @@ class MainActivity : ComponentActivity() {
                         shuffleEnabled = shuffleEnabled,
                         shuffleIconRes = R.drawable.shuffle,
                         shuffleContentDescription = stringResource(R.string.shuffle),
-                        onMusicRecognitionClick = onMusicRecognitionClick,
-                        musicRecognitionContentDescription = stringResource(R.string.recognition),
                         onAiHubClick = {
                           navController.navigate("settings/ai") { launchSingleTop = true }
                         },
@@ -1696,8 +1694,6 @@ class MainActivity : ComponentActivity() {
                   onItemClick = onRailItemClick,
                   pureBlack = pureBlack,
                   onSearchLongClick = onRailSearchLongClick,
-                  onMusicRecognitionClick = onMusicRecognitionClick,
-                  musicRecognitionContentDescription = stringResource(R.string.recognition),
                   onMusicFlowClick =
                     if (musicFlowEnabled) {
                       { navController.navigate("music_flow") { launchSingleTop = true } }
@@ -2084,19 +2080,6 @@ class MainActivity : ComponentActivity() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
       window.navigationBarColor =
         (if (isDark) Color.Transparent else Color.Black.copy(alpha = 0.2f)).toArgb()
-    }
-  }
-
-  private fun handleRecognitionIntent(
-    intent: Intent,
-    navController: NavHostController,
-  ) {
-    if (intent.action != ACTION_RECOGNITION) return
-    val autoStart = intent.getBooleanExtra(EXTRA_AUTO_START_RECOGNITION, false)
-
-    intent.removeExtra(EXTRA_AUTO_START_RECOGNITION)
-    navController.navigate(if (autoStart) "recognition?autoStart=true" else "recognition") {
-      launchSingleTop = true
     }
   }
 

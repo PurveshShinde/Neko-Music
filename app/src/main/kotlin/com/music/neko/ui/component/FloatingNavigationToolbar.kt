@@ -96,8 +96,6 @@ fun FloatingNavigationToolbar(
   shuffleEnabled: Boolean = false,
   shuffleIconRes: Int? = null,
   shuffleContentDescription: String = "",
-  onMusicRecognitionClick: (() -> Unit)? = null,
-  musicRecognitionContentDescription: String = "",
   onAiHubClick: (() -> Unit)? = null,
   aiHubIconRes: Int? = null,
   aiHubContentDescription: String = "",
@@ -144,7 +142,7 @@ fun FloatingNavigationToolbar(
       )
 
   val hasOverflowMenu =
-    onMusicFlowClick != null || (onShuffleClick != null && shuffleIconRes != null) || onMusicRecognitionClick != null || onWrappedClick != null
+    onMusicFlowClick != null || (onShuffleClick != null && shuffleIconRes != null) || onWrappedClick != null
   val hasFabAction = onFabClick != null && fabIconRes != null
 
   Box(
@@ -163,8 +161,6 @@ fun FloatingNavigationToolbar(
         items = items,
         pureBlack = pureBlack,
         showSelectedLabels = showSelectedLabels,
-        onMusicRecognitionClick = onMusicRecognitionClick,
-        musicRecognitionContentDescription = musicRecognitionContentDescription,
         isSelected = isSelected,
         onItemClick = onItemClick,
         hasOverflowMenu = hasOverflowMenu,
@@ -193,8 +189,6 @@ private fun ToolbarItemsContainer(
   items: List<Screens>,
   pureBlack: Boolean,
   showSelectedLabels: Boolean,
-  onMusicRecognitionClick: (() -> Unit)?,
-  musicRecognitionContentDescription: String,
   isSelected: (Screens) -> Boolean,
   onItemClick: (Screens, Boolean) -> Unit,
   hasOverflowMenu: Boolean = false,
@@ -277,15 +271,6 @@ private fun ToolbarItemsContainer(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       items.forEach { screen ->
-        if (screen == Screens.Library && onMusicRecognitionClick != null) {
-          FloatingNavigationToolbarActionItem(
-            iconRes = R.drawable.mic,
-            contentDescription = musicRecognitionContentDescription,
-            pureBlack = pureBlack,
-            onClick = onMusicRecognitionClick
-          )
-        }
-
         val selected = isSelected(screen)
         FloatingNavigationToolbarItem(
           screen = screen,

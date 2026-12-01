@@ -32,8 +32,8 @@ android {
     applicationId = "neko.music.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.0.5"
+    versionCode = 6
+    versionName = "0.1.5"
 
     resourceConfigurations += listOf("en", "hi", "ja")
 
@@ -381,7 +381,6 @@ dependencies {
   implementation(project(":simpmusic"))
   implementation(project(":youlyplus"))
   implementation(project(":canvas"))
-  implementation(project(":shazamkit"))
   implementation(project(":artistvideo"))
   implementation(project(":applecanvas"))
   implementation(project(":echomusiccanvas"))

@@ -7,27 +7,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import neko.music.app.LocalPlayerAwareWindowInsets
-import neko.music.app.R
 import neko.music.app.ui.utils.isScrollingUp
 
 @Composable
@@ -36,7 +30,6 @@ fun BoxScope.HideOnScrollFAB(
   lazyListState: LazyListState,
   @DrawableRes icon: Int,
   onClick: () -> Unit,
-  onRecognitionClick: (() -> Unit)? = null,
 ) {
   AnimatedVisibility(
     visible = visible && lazyListState.isScrollingUp(),
@@ -54,21 +47,6 @@ fun BoxScope.HideOnScrollFAB(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.padding(end = 16.dp, bottom = 64.dp)
     ) {
-      if (onRecognitionClick != null) {
-        SmallFloatingActionButton(
-          onClick = onRecognitionClick,
-          containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(40.dp)
-        ) {
-          Icon(
-            painter = painterResource(R.drawable.mic),
-            contentDescription = stringResource(R.string.recognize_music),
-            modifier = Modifier.size(20.dp)
-          )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-      }
       FloatingActionButton(
         onClick = onClick,
         containerColor = MaterialTheme.colorScheme.onSurface,
@@ -89,7 +67,6 @@ fun BoxScope.HideOnScrollFAB(
   lazyListState: LazyGridState,
   @DrawableRes icon: Int,
   onClick: () -> Unit,
-  onRecognitionClick: (() -> Unit)? = null,
 ) {
   AnimatedVisibility(
     visible = visible && lazyListState.isScrollingUp(),
@@ -107,21 +84,6 @@ fun BoxScope.HideOnScrollFAB(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.padding(end = 16.dp, bottom = 64.dp)
     ) {
-      if (onRecognitionClick != null) {
-        SmallFloatingActionButton(
-          onClick = onRecognitionClick,
-          containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(40.dp)
-        ) {
-          Icon(
-            painter = painterResource(R.drawable.mic),
-            contentDescription = stringResource(R.string.recognize_music),
-            modifier = Modifier.size(20.dp)
-          )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-      }
       FloatingActionButton(
         onClick = onClick,
         containerColor = MaterialTheme.colorScheme.onSurface,
@@ -142,7 +104,6 @@ fun BoxScope.HideOnScrollFAB(
   scrollState: ScrollState,
   @DrawableRes icon: Int,
   onClick: () -> Unit,
-  onRecognitionClick: (() -> Unit)? = null,
 ) {
   AnimatedVisibility(
     visible = visible && scrollState.isScrollingUp(),
@@ -160,21 +121,6 @@ fun BoxScope.HideOnScrollFAB(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.padding(end = 16.dp, bottom = 64.dp)
     ) {
-      if (onRecognitionClick != null) {
-        SmallFloatingActionButton(
-          onClick = onRecognitionClick,
-          containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-          contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(40.dp)
-        ) {
-          Icon(
-            painter = painterResource(R.drawable.mic),
-            contentDescription = stringResource(R.string.recognize_music),
-            modifier = Modifier.size(20.dp)
-          )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-      }
       FloatingActionButton(
         onClick = onClick,
         containerColor = MaterialTheme.colorScheme.onSurface,

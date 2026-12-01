@@ -57,6 +57,9 @@ fun UpdateAvailableDialog(
   description: String?,
   apkUrl: String? = null,
   fileSize: String? = null,
+  requiresManualMigration: Boolean = false,
+  releaseUrl: String? = null,
+  onOpenBackupRestore: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -138,7 +141,9 @@ fun UpdateAvailableDialog(
             ) {
               Surface(
                 shape = AbsoluteSmoothCornerShape(12.dp, 60),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color =
+                  if (requiresManualMigration) MaterialTheme.colorScheme.errorContainer
+                  else MaterialTheme.colorScheme.primaryContainer,
               ) {
                 Row(
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -146,16 +151,22 @@ fun UpdateAvailableDialog(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                   Icon(
-                    painter = painterResource(R.drawable.update),
+                    painter = painterResource(if (requiresManualMigration) R.drawable.warning else R.drawable.update),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint =
+                      if (requiresManualMigration) MaterialTheme.colorScheme.onErrorContainer
+                      else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(16.dp),
                   )
                   Text(
-                    text = stringResource(R.string.update_available_title),
+                    text =
+                      if (requiresManualMigration) "One-Time Manual Update Required"
+                      else stringResource(R.string.update_available_title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color =
+                      if (requiresManualMigration) MaterialTheme.colorScheme.onErrorContainer
+                      else MaterialTheme.colorScheme.onPrimaryContainer,
                   )
                 }
               }
@@ -183,7 +194,20 @@ fun UpdateAvailableDialog(
           }
         }
 
-        if (changelog.isNotEmpty() || !description.isNullOrEmpty()) {
+        if (requiresManualMigration) {
+          Surface(
+            modifier = Modifier.weight(1f, fill = false),
+            shape = blockShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp).verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              ManualMigrationNoticeContent()
+            }
+          }
+        } else if (changelog.isNotEmpty() || !description.isNullOrEmpty()) {
           Surface(
             modifier = Modifier.weight(1f, fill = false),
             shape = blockShape,
@@ -304,6 +328,56 @@ fun UpdateAvailableDialog(
         }
 
         // Action Buttons Row
+        if (requiresManualMigration) {
+          val effectiveReleaseUrl =
+            releaseUrl?.takeIf { it.isNotBlank() }
+              ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(version)
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              if (onOpenBackupRestore != null) {
+                OutlinedButton(
+                  onClick = {
+                    onDismiss()
+                    onOpenBackupRestore()
+                  },
+                  shape = actionShape,
+                  modifier = Modifier.weight(1f),
+                ) {
+                  Text(text = "Backup & Restore", maxLines = 1)
+                }
+              }
+              Button(
+                onClick = {
+                  if (effectiveReleaseUrl.isNotBlank()) {
+                    val intent =
+                      Intent(Intent.ACTION_VIEW, Uri.parse(effectiveReleaseUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                    context.startActivity(intent)
+                  }
+                },
+                shape = actionShape,
+                modifier = Modifier.weight(1f),
+              ) {
+                Text(text = "Open Release", maxLines = 1)
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.End,
+            ) {
+              TextButton(onClick = onDismiss, shape = actionShape) {
+                Text(text = "Dismiss")
+              }
+            }
+          }
+        } else {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -410,6 +484,63 @@ fun UpdateAvailableDialog(
             }
           }
         }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun ManualMigrationNoticeContent(modifier: Modifier = Modifier) {
+  val steps =
+    listOf(
+      "Open Settings → Backup & Restore.",
+      "Create a backup.",
+      "Save the .backup file somewhere safe, preferably Downloads.",
+      "Uninstall the existing NekoMusic application.",
+      "Download and install the new APK from the GitHub Release page.",
+      "Open NekoMusic and restore the backup.",
+    )
+
+  Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+    ) {
+      Text(
+        text = "Do not uninstall NekoMusic before creating your backup.",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      )
+    }
+
+    Text(
+      text =
+        "Due to a signing key rotation, this release cannot be installed as an in-place update over existing NekoMusic installations. Future updates after this one will install normally.",
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    steps.forEachIndexed { index, step ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Text(
+          text = "${index + 1}.",
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+          text = step,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
       }
     }
   }

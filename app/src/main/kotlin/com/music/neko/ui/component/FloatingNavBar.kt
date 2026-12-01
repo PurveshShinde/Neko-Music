@@ -47,8 +47,6 @@ fun AppFloatingNavBar(
   pureBlack: Boolean = false,
   showPlayerAccessory: Boolean = false,
   onAccessoryClick: () -> Unit = {},
-  onMusicRecognitionClick: (() -> Unit)? = null,
-  musicRecognitionContentDescription: String = "",
   onSearchLongClick: (() -> Unit)? = null,
 ) {
 
@@ -161,33 +159,9 @@ fun AppFloatingNavBar(
         navigationItems,
         selectedContentColor,
         unselectedContentColor,
-        onMusicRecognitionClick,
-        musicRecognitionContentDescription,
       ),
   ) {
     tabScreens.forEach { screen ->
-      if (screen == Screens.Library && onMusicRecognitionClick != null) {
-        tab(
-          key = "music_recognition",
-          title = {
-            Text(
-              text = musicRecognitionContentDescription,
-              color = unselectedContentColor,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          icon = {
-            Icon(
-              painter = painterResource(neko.music.app.R.drawable.mic),
-              contentDescription = musicRecognitionContentDescription,
-              tint = unselectedContentColor,
-            )
-          },
-          onClick = onMusicRecognitionClick,
-        )
-      }
-
       val isSelected = screen.route == selectedTabKey
       tab(
         key = screen.route,

@@ -91,6 +91,8 @@ fun UpdateSettings(
   var updateDescription by remember { mutableStateOf<String?>(null) }
   var updateApkUrl by remember { mutableStateOf<String?>(null) }
   var updateSize by remember { mutableStateOf<String?>(null) }
+  var updateRequiresManualMigration by remember { mutableStateOf(false) }
+  var updateReleaseUrl by remember { mutableStateOf("") }
   var releaseNotes by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(Unit) {
@@ -100,7 +102,7 @@ fun UpdateSettings(
     if (neko.music.app.config.NekoUpdateConfig.isConfigured) {
       neko.music.app.echomusic.updater.checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
           saveUpdateAvailableState(context, isAvailable)
           if (isAvailable) {
             updateVersion = tag
@@ -108,6 +110,8 @@ fun UpdateSettings(
             updateDescription = description
             updateSize = size
             updateApkUrl = apkUrl
+            updateRequiresManualMigration = requiresManualMigration
+            updateReleaseUrl = releaseUrl
           }
         },
         onError = {}
@@ -138,6 +142,9 @@ fun UpdateSettings(
       description = updateDescription,
       apkUrl = updateApkUrl,
       fileSize = updateSize,
+      requiresManualMigration = updateRequiresManualMigration,
+      releaseUrl = updateReleaseUrl,
+      onOpenBackupRestore = { navController.navigate("settings/backup_restore") },
       onDismiss = { showUpdateDialog = false },
     )
   }
@@ -181,7 +188,7 @@ fun UpdateSettings(
                 coroutineScope.launch {
                   neko.music.app.echomusic.updater.checkForUpdate(
                     context = context,
-                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
+                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
                       saveUpdateAvailableState(context, isAvailable)
                       if (isAvailable) {
                         updateVersion = tag
@@ -189,6 +196,8 @@ fun UpdateSettings(
                         updateDescription = description
                         updateSize = size
                         updateApkUrl = apkUrl
+                        updateRequiresManualMigration = requiresManualMigration
+                        updateReleaseUrl = releaseUrl
                         showUpdateDialog = true
                       }
                     },

@@ -134,13 +134,18 @@ jobs:
       run: |
         set -euo pipefail
         APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)/apksigner
-        EXPECTED_FINGERPRINT="7c4a2d940be15f5a058d13bc0904d773fd04937f3947b521011671572b415f0b"
+        EXPECTED_FINGERPRINT="ea5558922b7c6abf6cda9398598d2f2f9b13239568d7c5e113cecbc4be832948"
 
         for apk in app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk; do
           echo "Verifying signature on $apk..."
-          "$APKSIGNER" verify --verbose "$apk"
+          VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$apk" 2>&1)
+          echo "$VERIFY_OUT"
 
-          CERT_FINGERPRINT=$("$APKSIGNER" verify --print-certs "$apk" | grep -i "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}' | tr -d ' :' | tr '[:upper:]' '[:lower:]')
+          CERT_FINGERPRINT=$(printf '%s\n' "$VERIFY_OUT" | sed -n -E 's/.*(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest:[[:space:]]*//Ip' | head -n 1 | tr -d ' :\r\n' | tr '[:upper:]' '[:lower:]')
+          if [ -z "$CERT_FINGERPRINT" ]; then
+            echo "ERROR: Could not extract SHA-256 certificate fingerprint from apksigner output!"
+            exit 1
+          fi
           if [ "$CERT_FINGERPRINT" != "$EXPECTED_FINGERPRINT" ]; then
             echo "ERROR: Signature fingerprint mismatch on $apk!"
             echo "Expected: $EXPECTED_FINGERPRINT"

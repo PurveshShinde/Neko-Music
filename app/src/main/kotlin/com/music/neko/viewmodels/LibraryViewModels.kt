@@ -9,9 +9,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.innertube.YouTube
+import com.music.innertube.models.PlaylistItem
 import com.music.innertube.models.SongItem
+import com.music.innertube.models.filterExplicit as filterYtExplicit
+import com.music.innertube.models.filterVideoSongs as filterYtVideoSongs
+import com.music.innertube.models.filterYoutubeShorts as filterYtShorts
+import com.music.innertube.pages.HomePage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import neko.music.app.R
 import neko.music.app.constants.AlbumFilter
 import neko.music.app.constants.AlbumFilterKey
 import neko.music.app.constants.AlbumSortDescendingKey
@@ -47,9 +53,11 @@ import neko.music.app.extensions.filterYoutubeShorts
 import neko.music.app.extensions.toEnum
 import neko.music.app.playback.DownloadUtil
 import neko.music.app.utils.EpisodeDates
+import neko.music.app.utils.PodcastProgress
 import neko.music.app.utils.PodcastShowStore
 import neko.music.app.utils.SyncUtils
 import neko.music.app.utils.dataStore
+import neko.music.app.utils.get
 import neko.music.app.utils.reportException
 import java.time.Duration
 import java.time.LocalDateTime
@@ -371,6 +379,7 @@ constructor(
 class PodcastsViewModel
 @Inject
 constructor(
+  @ApplicationContext private val context: Context,
   database: MusicDatabase,
   podcastShows: PodcastShowStore,
 ) : ViewModel() {
@@ -386,11 +395,18 @@ constructor(
   private var newEpisodesFor: Set<String>? = null
   private var newEpisodesAtMs = 0L
 
-  fun loadNewEpisodes() {
+  val podcastPage = MutableStateFlow<HomePage?>(null)
+  val isLoading = MutableStateFlow(false)
+  val isLoadingMore = MutableStateFlow(false)
+  private var recommendationsAtMs = 0L
+
+  fun loadNewEpisodes(forceRefresh: Boolean = false) {
     viewModelScope.launch(Dispatchers.IO) {
       val showIds = followed.first().mapNotNull { it.playlist.browseId }.toSet()
       val now = System.currentTimeMillis()
-      if (showIds == newEpisodesFor && now - newEpisodesAtMs < NEW_EPISODES_TTL_MS) return@launch
+      if (!forceRefresh && showIds == newEpisodesFor && now - newEpisodesAtMs < NEW_EPISODES_TTL_MS) {
+        return@launch
+      }
       val results =
         showIds
           .take(MAX_SHOWS)
@@ -411,6 +427,102 @@ constructor(
         newEpisodesAtMs = now
       }
     }
+  }
+
+  fun loadPodcastRecommendations(forceRefresh: Boolean = false) {
+    val now = System.currentTimeMillis()
+    if (
+      !forceRefresh &&
+        podcastPage.value != null &&
+        now - recommendationsAtMs < NEW_EPISODES_TTL_MS
+    ) {
+      return
+    }
+    if (isLoading.value) return
+    isLoading.value = true
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        val chip =
+          YouTube.home().getOrNull()?.chips?.firstOrNull {
+            it.title.contains("podcast", ignoreCase = true)
+          }
+        val rawPage =
+          if (chip != null) {
+            YouTube.home(
+                browseId = chip.endpoint?.browseId ?: "FEmusic_home",
+                params = chip.endpoint?.params,
+              )
+              .getOrNull()
+          } else {
+            null
+          }
+        if (rawPage != null) {
+          podcastPage.value =
+            rawPage.copy(sections = filterPodcastSections(rawPage.sections))
+          recommendationsAtMs = System.currentTimeMillis()
+        }
+      } catch (e: Exception) {
+        reportException(e)
+      } finally {
+        isLoading.value = false
+      }
+    }
+  }
+
+  fun loadMoreRecommendations() {
+    val continuation = podcastPage.value?.continuation ?: return
+    if (isLoadingMore.value) return
+    isLoadingMore.value = true
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        var currentContinuation: String? = continuation
+        var hasNewItems = false
+        while (currentContinuation != null && !hasNewItems) {
+          val nextSections = YouTube.home(currentContinuation).getOrNull() ?: break
+          currentContinuation = nextSections.continuation
+          val filtered = filterPodcastSections(nextSections.sections)
+          if (filtered.isNotEmpty()) {
+            hasNewItems = true
+          }
+          val existing = podcastPage.value
+          if (existing != null) {
+            podcastPage.value =
+              existing.copy(
+                continuation = currentContinuation,
+                sections = existing.sections + filtered,
+              )
+          }
+        }
+      } catch (e: Exception) {
+        reportException(e)
+      } finally {
+        isLoadingMore.value = false
+      }
+    }
+  }
+
+  fun refresh() {
+    loadNewEpisodes(forceRefresh = true)
+    loadPodcastRecommendations(forceRefresh = true)
+  }
+
+  private fun filterPodcastSections(sections: List<HomePage.Section>): List<HomePage.Section> {
+    val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+    val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+    val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+    return PodcastProgress.withoutContinueShelf(
+        sections,
+        context.getString(R.string.continue_listening),
+      )
+      .mapNotNull { section ->
+        val filteredItems =
+          section.items
+            .filter { (it is SongItem && it.isPodcastEpisode) || (it is PlaylistItem && it.isPodcast) }
+            .filterYtExplicit(hideExplicit)
+            .filterYtVideoSongs(hideVideoSongs)
+            .filterYtShorts(hideYoutubeShorts)
+        if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
+      }
   }
 
   private companion object {

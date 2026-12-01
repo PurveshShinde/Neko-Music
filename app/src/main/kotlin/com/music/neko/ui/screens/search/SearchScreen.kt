@@ -343,8 +343,7 @@ fun SearchScreen(
                           putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search...")
                         }
                       speechRecognizerLauncher.launch(intent)
-                    } catch (e: Exception) {
-                      navController.navigate("recognition")
+                    } catch (_: Exception) {
                     }
                   },
                   modifier = Modifier.size(36.dp),

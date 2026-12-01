@@ -116,7 +116,9 @@ sealed class EchoUpdateStatus {
     val releaseDate: String,
     val description: String?,
     val imageUrl: String?,
-    val apkUrl: String?
+    val apkUrl: String?,
+    val requiresManualMigration: Boolean = false,
+    val releaseUrl: String = "",
   ) : EchoUpdateStatus()
 
   data class NoUpdate(val version: String) : EchoUpdateStatus()
@@ -193,7 +195,7 @@ fun UpdateScreen(navController: NavHostController) {
       delay(1000L)
       checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl, requiresManualMigration, releaseUrl ->
           saveLastCheckedTime(
             context,
             LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a"))
@@ -208,7 +210,9 @@ fun UpdateScreen(navController: NavHostController) {
                 releaseDate = date,
                 description = description,
                 imageUrl = imageUrl,
-                apkUrl = apkUrl
+                apkUrl = apkUrl,
+                requiresManualMigration = requiresManualMigration,
+                releaseUrl = releaseUrl,
               )
             } else {
               EchoUpdateStatus.NoUpdate(tag)
@@ -290,6 +294,35 @@ fun UpdateScreen(navController: NavHostController) {
               )
             }
             is EchoUpdateStatus.Available -> {
+              if (currentStatus.requiresManualMigration) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                  AnimatedActionButton(
+                    text = "Backup & Restore",
+                    onClick = { navController.navigate("settings/backup_restore") },
+                    modifier = Modifier.weight(1f),
+                    isOutlined = true,
+                  )
+                  AnimatedActionButton(
+                    text = "Open Release",
+                    onClick = {
+                      val targetUrl =
+                        currentStatus.releaseUrl.takeIf { it.isNotBlank() }
+                          ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(currentStatus.version)
+                      if (targetUrl.isNotBlank()) {
+                        ContextCompat.startActivity(
+                          context,
+                          Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)),
+                          null,
+                        )
+                      }
+                    },
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+              } else {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -377,6 +410,7 @@ fun UpdateScreen(navController: NavHostController) {
                   enabled = !isDownloading || isDownloadComplete
                 )
               }
+              }
             }
           }
         }
@@ -455,6 +489,13 @@ fun UpdateScreen(navController: NavHostController) {
               }
               is EchoUpdateStatus.Available -> {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                  if (currentStatus.requiresManualMigration) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    neko.music.app.echomusic.component.ManualMigrationNoticeContent(
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                  }
                   Spacer(modifier = Modifier.height(12.dp))
                   Text(
                     text = stringResource(R.string.release_date_v, currentStatus.releaseDate),
@@ -909,12 +950,14 @@ suspend fun checkForUpdate(
       description: String?,
       imageUrl: String?,
       apkUrl: String?,
+      requiresManualMigration: Boolean,
+      releaseUrl: String,
     ) -> Unit,
   onError: () -> Unit,
 ) {
   withContext(Dispatchers.IO) {
     if (!neko.music.app.config.NekoUpdateConfig.isConfigured) {
-      onSuccess("", false, emptyList(), "", "", null, null, null)
+      onSuccess("", false, emptyList(), "", "", null, null, null, false, "")
       return@withContext
     }
     try {
@@ -925,7 +968,7 @@ suspend fun checkForUpdate(
       // Ignore drafts
       if (targetRelease.optBoolean("draft", false)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, false, "")
         }
         return@withContext
       }
@@ -934,7 +977,7 @@ suspend fun checkForUpdate(
       val isPrerelease = targetRelease.optBoolean("prerelease", false)
       if (isPrerelease && !getBetaUpdatesSetting(context)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, false, "")
         }
         return@withContext
       }
@@ -947,16 +990,22 @@ suspend fun checkForUpdate(
       if (shouldShow) {
         val tagWithPrefix = targetRelease.getString("tag_name")
         val displayTag = tagWithPrefix
+        val rawBody = targetRelease.optString("body", "")
+        val releaseHtmlUrl =
+          targetRelease.optString("html_url").takeIf { it.isNotBlank() }
+            ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(tagWithPrefix)
 
         val changelogList = mutableListOf<ChangelogSection>()
         var description: String? = null
         var imageUrl: String? = null
+        var manualMigrationFromChangelog = false
         try {
           val changelogUrl =
             URL(neko.music.app.config.NekoUpdateConfig.changelogUrl(tagWithPrefix))
           val changelogJson = changelogUrl.openStream().bufferedReader().use { it.readText() }
           val changelogData = JSONObject(changelogJson)
 
+          manualMigrationFromChangelog = changelogData.optBoolean("manual_migration", false)
           description = changelogData.optString("description").takeIf { it.isNotEmpty() }
           imageUrl = changelogData.optString("image").takeIf { it.isNotEmpty() }
 
@@ -973,7 +1022,7 @@ suspend fun checkForUpdate(
           }
         } catch (e: Exception) {
           var body =
-            targetRelease.optString("body", context.getString(R.string.no_changelog_available))
+            rawBody.ifBlank { context.getString(R.string.no_changelog_available) }
 
           val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
           val match = imageRegex.find(body)
@@ -986,6 +1035,12 @@ suspend fun checkForUpdate(
           changelogList.addAll(parsedSections)
         }
 
+        val requiresManualMigration =
+          neko.music.app.config.NekoUpdateConfig.requiresManualMigration(
+            releaseBody = rawBody,
+            manualMigrationFromChangelog = manualMigrationFromChangelog,
+          )
+
         val publishedAt = targetRelease.getString("published_at")
         val formattedReleaseDate = formatGitHubDate(publishedAt)
         val assets = targetRelease.optJSONArray("assets") ?: JSONArray()
@@ -994,7 +1049,7 @@ suspend fun checkForUpdate(
         val apkSizeInMB = selectedApk?.sizeInMB ?: ""
         val apkDownloadUrl = selectedApk?.downloadUrl ?: ""
 
-        if (apkDownloadUrl.isNotEmpty()) {
+        if (apkDownloadUrl.isNotEmpty() || (requiresManualMigration && releaseHtmlUrl.isNotBlank())) {
           withContext(Dispatchers.Main) {
             onSuccess(
               displayTag,
@@ -1005,6 +1060,8 @@ suspend fun checkForUpdate(
               description,
               imageUrl,
               apkDownloadUrl,
+              requiresManualMigration,
+              releaseHtmlUrl,
             )
           }
           return@withContext
@@ -1012,7 +1069,7 @@ suspend fun checkForUpdate(
       }
 
       withContext(Dispatchers.Main) {
-        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null)
+        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null, false, "")
       }
     } catch (e: Exception) {
       Log.e("UpdateCheck", "Error checking for updates: ${e.message}", e)

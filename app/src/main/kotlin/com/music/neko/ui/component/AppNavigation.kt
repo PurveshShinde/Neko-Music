@@ -67,8 +67,6 @@ fun AppNavigationRail(
   modifier: Modifier = Modifier,
   pureBlack: Boolean = false,
   onSearchLongClick: (() -> Unit)? = null,
-  onMusicRecognitionClick: (() -> Unit)? = null,
-  musicRecognitionContentDescription: String = "",
   onMusicFlowClick: (() -> Unit)? = null,
   musicFlowIconRes: Int? = R.drawable.swipe_vertical,
   musicFlowContentDescription: String = "",
@@ -143,19 +141,6 @@ fun AppNavigationRail(
           )
         }
       )
-
-      if (screen == Screens.Library && onMusicRecognitionClick != null) {
-        NavigationRailItem(
-          selected = false,
-          onClick = onMusicRecognitionClick,
-          icon = {
-            Icon(
-              painter = painterResource(id = R.drawable.mic),
-              contentDescription = musicRecognitionContentDescription
-            )
-          }
-        )
-      }
     }
 
     if (hasMoreOptions) {

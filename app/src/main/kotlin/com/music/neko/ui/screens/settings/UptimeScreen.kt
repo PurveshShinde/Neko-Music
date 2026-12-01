@@ -86,8 +86,7 @@ fun UptimeScreen(
 
   val otherServices = remember {
     mutableStateListOf(
-      ServiceStatus("Apple Music API", { "https://amp-api.music.apple.com" }),
-      ServiceStatus("Neko Find (Shazam)", { "https://amp.shazam.com" })
+      ServiceStatus("Apple Music API", { "https://amp-api.music.apple.com" })
     )
   }
 
