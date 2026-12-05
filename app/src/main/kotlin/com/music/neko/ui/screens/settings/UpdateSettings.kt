@@ -91,9 +91,11 @@ fun UpdateSettings(
   var updateDescription by remember { mutableStateOf<String?>(null) }
   var updateApkUrl by remember { mutableStateOf<String?>(null) }
   var updateSize by remember { mutableStateOf<String?>(null) }
-  var updateRequiresManualMigration by remember { mutableStateOf(false) }
-  var updateReleaseUrl by remember { mutableStateOf("") }
   var releaseNotes by remember { mutableStateOf<String?>(null) }
+  var releaseDownloadAssets by remember {
+    mutableStateOf<List<neko.music.app.echomusic.updater.ReleaseDownloadAsset>>(emptyList())
+  }
+  var latestReleaseHtmlUrl by remember { mutableStateOf("") }
 
   LaunchedEffect(Unit) {
     autoClearOldApks(context)
@@ -102,7 +104,7 @@ fun UpdateSettings(
     if (neko.music.app.config.NekoUpdateConfig.isConfigured) {
       neko.music.app.echomusic.updater.checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
           saveUpdateAvailableState(context, isAvailable)
           if (isAvailable) {
             updateVersion = tag
@@ -110,8 +112,6 @@ fun UpdateSettings(
             updateDescription = description
             updateSize = size
             updateApkUrl = apkUrl
-            updateRequiresManualMigration = requiresManualMigration
-            updateReleaseUrl = releaseUrl
           }
         },
         onError = {}
@@ -123,7 +123,12 @@ fun UpdateSettings(
             java.net.URL(neko.music.app.config.NekoUpdateConfig.LATEST_RELEASE_API_URL)
           val json = url.openStream().bufferedReader().use { it.readText() }
           val targetRelease = JSONObject(json)
-          releaseNotes = targetRelease.getString("body")
+          releaseNotes = targetRelease.optString("body")
+          releaseDownloadAssets =
+            neko.music.app.echomusic.updater.parseReleaseDownloadAssets(
+              targetRelease.optJSONArray("assets")
+            )
+          latestReleaseHtmlUrl = targetRelease.optString("html_url", "")
         } catch (e: Exception) {
           e.printStackTrace()
         }
@@ -142,9 +147,6 @@ fun UpdateSettings(
       description = updateDescription,
       apkUrl = updateApkUrl,
       fileSize = updateSize,
-      requiresManualMigration = updateRequiresManualMigration,
-      releaseUrl = updateReleaseUrl,
-      onOpenBackupRestore = { navController.navigate("settings/backup_restore") },
       onDismiss = { showUpdateDialog = false },
     )
   }
@@ -188,7 +190,7 @@ fun UpdateSettings(
                 coroutineScope.launch {
                   neko.music.app.echomusic.updater.checkForUpdate(
                     context = context,
-                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
+                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
                       saveUpdateAvailableState(context, isAvailable)
                       if (isAvailable) {
                         updateVersion = tag
@@ -196,8 +198,6 @@ fun UpdateSettings(
                         updateDescription = description
                         updateSize = size
                         updateApkUrl = apkUrl
-                        updateRequiresManualMigration = requiresManualMigration
-                        updateReleaseUrl = releaseUrl
                         showUpdateDialog = true
                       }
                     },
@@ -242,8 +242,15 @@ fun UpdateSettings(
             )
           }
 
-          if (effectiveSections.isNotEmpty()) {
-            effectiveSections.forEachIndexed { sectionIndex, section ->
+          val hasMobileDownloads =
+            releaseDownloadAssets.isNotEmpty() || latestReleaseHtmlUrl.isNotBlank()
+          val visibleSections =
+            effectiveSections.filterNot {
+              hasMobileDownloads && it.title.equals("Downloads", ignoreCase = true)
+            }
+
+          if (visibleSections.isNotEmpty()) {
+            visibleSections.forEachIndexed { sectionIndex, section ->
               if (section.title.isNotBlank()) {
                 Text(
                   text = parseSimpleMarkdown(section.title, MaterialTheme.colorScheme.primary),
@@ -286,6 +293,14 @@ fun UpdateSettings(
               text = parseSimpleMarkdown(notes, MaterialTheme.colorScheme.primary),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+
+          if (hasMobileDownloads) {
+            neko.music.app.echomusic.updater.MobileReleaseDownloadsSection(
+              assets = releaseDownloadAssets,
+              releaseUrl = latestReleaseHtmlUrl,
+              modifier = Modifier.padding(top = 12.dp),
             )
           }
         }

@@ -546,12 +546,6 @@ class MainActivity : ComponentActivity() {
     var availableUpdateSize by remember {
       androidx.compose.runtime.mutableStateOf<String?>(null)
     }
-    var availableUpdateRequiresMigration by remember {
-      androidx.compose.runtime.mutableStateOf(false)
-    }
-    var availableUpdateReleaseUrl by remember {
-      androidx.compose.runtime.mutableStateOf("")
-    }
     var whatsNewInfo by remember {
       androidx.compose.runtime.mutableStateOf<neko.music.app.echomusic.updater.WhatsNewInfo?>(
         null
@@ -627,7 +621,7 @@ class MainActivity : ComponentActivity() {
         delay(2000L)
         checkForUpdate(
           context = context,
-          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl, requiresManualMigration, releaseUrl ->
+          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl ->
             val currentVersion = BuildConfig.VERSION_NAME
             Log.d(
               "UpdateCheck",
@@ -650,8 +644,6 @@ class MainActivity : ComponentActivity() {
                 availableUpdateDescription = description
                 availableUpdateSize = size
                 availableUpdateApkUrl = apkUrl
-                availableUpdateRequiresMigration = requiresManualMigration
-                availableUpdateReleaseUrl = releaseUrl
                 showUpdateDialog = true
               }
             }
@@ -770,13 +762,6 @@ class MainActivity : ComponentActivity() {
           description = availableUpdateDescription,
           apkUrl = availableUpdateApkUrl,
           fileSize = availableUpdateSize,
-          requiresManualMigration = availableUpdateRequiresMigration,
-          releaseUrl = availableUpdateReleaseUrl,
-          onOpenBackupRestore = {
-            if (::navController.isInitialized) {
-              navController.navigate("settings/backup_restore") { launchSingleTop = true }
-            }
-          },
           onDismiss = {
             neko.music.app.echomusic.updater.saveDismissedUpdateVersion(
               context,

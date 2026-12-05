@@ -45,9 +45,6 @@ object NekoUpdateConfig {
   val SERVER_JSON_URL: String
     get() = "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/refs/heads/main/app/server.json"
 
-  const val MANUAL_MIGRATION_MARKER = "<!-- NEKO_MANUAL_MIGRATION_REQUIRED -->"
-  const val MANUAL_MIGRATION_ALT_MARKER = "[NEKO_MANUAL_MIGRATION]"
-
   fun releaseApkUrl(version: String): String =
     "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$version/nekomusic.apk"
 
@@ -58,24 +55,6 @@ object NekoUpdateConfig {
 
   fun changelogUrl(tag: String): String =
     "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/changelog.json"
-
-  /**
-   * Determines whether a GitHub Release requires a one-time manual migration (uninstall + reinstall)
-   * due to a signing key rotation rather than an in-place APK update.
-   *
-   * Detection is explicit and not tied to hardcoded version numbers:
-   * - `manualMigrationFromChangelog` (`"manual_migration": true` in changelog.json), or
-   * - Explicit marker `<!-- NEKO_MANUAL_MIGRATION_REQUIRED -->` or `[NEKO_MANUAL_MIGRATION]` in release body.
-   */
-  fun requiresManualMigration(
-    releaseBody: String?,
-    manualMigrationFromChangelog: Boolean = false,
-  ): Boolean {
-    if (manualMigrationFromChangelog) return true
-    if (releaseBody.isNullOrBlank()) return false
-    return releaseBody.contains(MANUAL_MIGRATION_MARKER, ignoreCase = true) ||
-      releaseBody.contains(MANUAL_MIGRATION_ALT_MARKER, ignoreCase = true)
-  }
 
   /**
    * Evaluates whether an update dialog should be automatically surfaced on startup for [latestVersion],

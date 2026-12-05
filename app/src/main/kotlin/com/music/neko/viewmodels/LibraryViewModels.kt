@@ -588,6 +588,7 @@ constructor(
   @ApplicationContext context: Context,
   database: MusicDatabase,
   private val syncUtils: SyncUtils,
+  podcastShows: PodcastShowStore,
 ) : ViewModel() {
   private val _isRefreshing = MutableStateFlow(false)
   val isRefreshing = _isRefreshing.asStateFlow()
@@ -651,6 +652,27 @@ constructor(
         }
       }
       .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+  val hasPlaylists =
+    playlists.map { it.isNotEmpty() }.stateIn(viewModelScope, SharingStarted.Lazily, false)
+  val hasSongs =
+    database.songsByCreateDateAsc()
+      .map { it.isNotEmpty() }
+      .stateIn(viewModelScope, SharingStarted.Lazily, false)
+  val hasAlbums =
+    albums.map { it.isNotEmpty() }.stateIn(viewModelScope, SharingStarted.Lazily, false)
+  val hasArtists =
+    artists.map { it.isNotEmpty() }.stateIn(viewModelScope, SharingStarted.Lazily, false)
+  val hasPodcasts =
+    combine(playlists, podcastShows.ids, PodcastProgress.entries) { pls, showIds, progress ->
+        pls.any { it.playlist.browseId in showIds && it.playlist.bookmarkedAt != null } ||
+          progress.values.any { !it.finished }
+      }
+      .stateIn(viewModelScope, SharingStarted.Lazily, false)
+  val hasLocalSongs =
+    database.localSongs()
+      .map { it.isNotEmpty() }
+      .stateIn(viewModelScope, SharingStarted.Lazily, false)
 
   init {
     viewModelScope.launch(Dispatchers.IO) {

@@ -32,8 +32,8 @@ android {
     applicationId = "neko.music.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "0.1.5"
+    versionCode = 8
+    versionName = "0.1.7"
 
     resourceConfigurations += listOf("en", "hi", "ja")
 

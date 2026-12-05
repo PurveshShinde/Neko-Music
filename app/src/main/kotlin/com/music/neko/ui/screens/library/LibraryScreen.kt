@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import neko.music.app.viewmodels.LibraryMixViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +78,17 @@ private enum class LibrarySourceTab {
 }
 
 @Composable
-fun LibraryScreen(navController: NavController) {
+fun LibraryScreen(
+  navController: NavController,
+  mixViewModel: LibraryMixViewModel = hiltViewModel(),
+) {
+  val hasPlaylists by mixViewModel.hasPlaylists.collectAsState()
+  val hasSongs by mixViewModel.hasSongs.collectAsState()
+  val hasAlbums by mixViewModel.hasAlbums.collectAsState()
+  val hasArtists by mixViewModel.hasArtists.collectAsState()
+  val hasPodcasts by mixViewModel.hasPodcasts.collectAsState()
+  val hasLocalSongs by mixViewModel.hasLocalSongs.collectAsState()
+
   var filterType by rememberEnumPreference(ChipSortTypeKey, LibraryFilter.LIBRARY)
   var selectedSourceTab by rememberSaveable {
     mutableStateOf(
@@ -135,19 +148,34 @@ fun LibraryScreen(navController: NavController) {
     }
   }
 
+  val filterChips =
+    buildList {
+      if (hasPlaylists || filterType == LibraryFilter.PLAYLISTS) {
+        add(LibraryFilter.PLAYLISTS to stringResource(R.string.filter_playlists))
+      }
+      if (hasSongs || filterType == LibraryFilter.SONGS) {
+        add(LibraryFilter.SONGS to stringResource(R.string.filter_songs))
+      }
+      if (hasAlbums || filterType == LibraryFilter.ALBUMS) {
+        add(LibraryFilter.ALBUMS to stringResource(R.string.filter_albums))
+      }
+      if (hasArtists || filterType == LibraryFilter.ARTISTS) {
+        add(LibraryFilter.ARTISTS to stringResource(R.string.filter_artists))
+      }
+      if (hasPodcasts || filterType == LibraryFilter.PODCASTS) {
+        add(LibraryFilter.PODCASTS to stringResource(R.string.filter_podcasts))
+      }
+      if (hasLocalSongs || filterType == LibraryFilter.LOCAL) {
+        add(LibraryFilter.LOCAL to stringResource(R.string.filter_local))
+      }
+    }
+
   val filterContent =
     @Composable {
-      Row {
-        ChipsRow(
-          chips =
-            listOf(
-              LibraryFilter.PLAYLISTS to stringResource(R.string.filter_playlists),
-              LibraryFilter.SONGS to stringResource(R.string.filter_songs),
-              LibraryFilter.ALBUMS to stringResource(R.string.filter_albums),
-              LibraryFilter.ARTISTS to stringResource(R.string.filter_artists),
-              LibraryFilter.PODCASTS to stringResource(R.string.filter_podcasts),
-              LibraryFilter.LOCAL to stringResource(R.string.filter_local),
-            ),
+      if (filterChips.isNotEmpty()) {
+        Row {
+          ChipsRow(
+            chips = filterChips,
           currentValue =
             if (
               selectedSourceTab == LibrarySourceTab.SPOTIFY || filterType == LibraryFilter.SPOTIFY
@@ -169,8 +197,9 @@ fun LibraryScreen(navController: NavController) {
                 }
             }
           },
-          modifier = Modifier.weight(1f),
-        )
+            modifier = Modifier.weight(1f),
+          )
+        }
       }
     }
 

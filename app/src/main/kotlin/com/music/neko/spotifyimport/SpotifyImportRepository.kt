@@ -36,6 +36,7 @@ import neko.music.app.utils.clearWebAuthSession
 import neko.music.app.utils.dataStore
 import neko.music.app.utils.reportException
 import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -485,6 +487,14 @@ constructor(
     track: SpotifyTrack,
     index: Int,
   ): MatchedTrack? {
+    val cacheKey =
+      track.id.takeIf { it.isNotBlank() }
+        ?: "${track.name.lowercase()}|${track.artists.firstOrNull()?.name?.lowercase().orEmpty()}"
+    sessionMatchCache[cacheKey]?.let { cached ->
+      return MatchedTrack(index = index, metadata = cached)
+    }
+
+    delay(SEARCH_THROTTLE_MS)
     val searchResult =
       YouTube.search(
           query = SpotifyMapper.buildSearchQuery(track),
@@ -512,7 +522,9 @@ constructor(
         }
       } ?: return null
 
-    return MatchedTrack(index = index, metadata = best.toMediaMetadata())
+    val metadata = best.toMediaMetadata()
+    sessionMatchCache.putIfAbsent(cacheKey, metadata)
+    return MatchedTrack(index = index, metadata = metadata)
   }
 
   private suspend fun mirrorPlaylist(
@@ -592,8 +604,11 @@ constructor(
     val metadata: MediaMetadata,
   )
 
+  private val sessionMatchCache = ConcurrentHashMap<String, MediaMetadata>()
+
   companion object {
-    private const val MAX_CONCURRENT_MATCHES = 4
+    private const val MAX_CONCURRENT_MATCHES = 2
+    private const val SEARCH_THROTTLE_MS = 150L
     private const val MAX_CONCURRENT_SPOTIFY_COUNT_REQUESTS = 4
     private const val TOKEN_EXPIRY_GRACE_MS = 60_000L
     private val PLAYLIST_REFERENCE_REGEX = Regex("""playlist[/:]([A-Za-z0-9]+)""")

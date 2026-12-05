@@ -116,9 +116,7 @@ sealed class EchoUpdateStatus {
     val releaseDate: String,
     val description: String?,
     val imageUrl: String?,
-    val apkUrl: String?,
-    val requiresManualMigration: Boolean = false,
-    val releaseUrl: String = "",
+    val apkUrl: String?
   ) : EchoUpdateStatus()
 
   data class NoUpdate(val version: String) : EchoUpdateStatus()
@@ -195,7 +193,7 @@ fun UpdateScreen(navController: NavHostController) {
       delay(1000L)
       checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl, requiresManualMigration, releaseUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl ->
           saveLastCheckedTime(
             context,
             LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a"))
@@ -210,9 +208,7 @@ fun UpdateScreen(navController: NavHostController) {
                 releaseDate = date,
                 description = description,
                 imageUrl = imageUrl,
-                apkUrl = apkUrl,
-                requiresManualMigration = requiresManualMigration,
-                releaseUrl = releaseUrl,
+                apkUrl = apkUrl
               )
             } else {
               EchoUpdateStatus.NoUpdate(tag)
@@ -294,35 +290,6 @@ fun UpdateScreen(navController: NavHostController) {
               )
             }
             is EchoUpdateStatus.Available -> {
-              if (currentStatus.requiresManualMigration) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                  AnimatedActionButton(
-                    text = "Backup & Restore",
-                    onClick = { navController.navigate("settings/backup_restore") },
-                    modifier = Modifier.weight(1f),
-                    isOutlined = true,
-                  )
-                  AnimatedActionButton(
-                    text = "Open Release",
-                    onClick = {
-                      val targetUrl =
-                        currentStatus.releaseUrl.takeIf { it.isNotBlank() }
-                          ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(currentStatus.version)
-                      if (targetUrl.isNotBlank()) {
-                        ContextCompat.startActivity(
-                          context,
-                          Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)),
-                          null,
-                        )
-                      }
-                    },
-                    modifier = Modifier.weight(1f),
-                  )
-                }
-              } else {
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -410,7 +377,6 @@ fun UpdateScreen(navController: NavHostController) {
                   enabled = !isDownloading || isDownloadComplete
                 )
               }
-              }
             }
           }
         }
@@ -489,13 +455,6 @@ fun UpdateScreen(navController: NavHostController) {
               }
               is EchoUpdateStatus.Available -> {
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
-                  if (currentStatus.requiresManualMigration) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    neko.music.app.echomusic.component.ManualMigrationNoticeContent(
-                      modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                  }
                   Spacer(modifier = Modifier.height(12.dp))
                   Text(
                     text = stringResource(R.string.release_date_v, currentStatus.releaseDate),
@@ -950,14 +909,12 @@ suspend fun checkForUpdate(
       description: String?,
       imageUrl: String?,
       apkUrl: String?,
-      requiresManualMigration: Boolean,
-      releaseUrl: String,
     ) -> Unit,
   onError: () -> Unit,
 ) {
   withContext(Dispatchers.IO) {
     if (!neko.music.app.config.NekoUpdateConfig.isConfigured) {
-      onSuccess("", false, emptyList(), "", "", null, null, null, false, "")
+      onSuccess("", false, emptyList(), "", "", null, null, null)
       return@withContext
     }
     try {
@@ -968,7 +925,7 @@ suspend fun checkForUpdate(
       // Ignore drafts
       if (targetRelease.optBoolean("draft", false)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, false, "")
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
         }
         return@withContext
       }
@@ -977,7 +934,7 @@ suspend fun checkForUpdate(
       val isPrerelease = targetRelease.optBoolean("prerelease", false)
       if (isPrerelease && !getBetaUpdatesSetting(context)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, false, "")
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
         }
         return@withContext
       }
@@ -990,22 +947,16 @@ suspend fun checkForUpdate(
       if (shouldShow) {
         val tagWithPrefix = targetRelease.getString("tag_name")
         val displayTag = tagWithPrefix
-        val rawBody = targetRelease.optString("body", "")
-        val releaseHtmlUrl =
-          targetRelease.optString("html_url").takeIf { it.isNotBlank() }
-            ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(tagWithPrefix)
 
         val changelogList = mutableListOf<ChangelogSection>()
         var description: String? = null
         var imageUrl: String? = null
-        var manualMigrationFromChangelog = false
         try {
           val changelogUrl =
             URL(neko.music.app.config.NekoUpdateConfig.changelogUrl(tagWithPrefix))
           val changelogJson = changelogUrl.openStream().bufferedReader().use { it.readText() }
           val changelogData = JSONObject(changelogJson)
 
-          manualMigrationFromChangelog = changelogData.optBoolean("manual_migration", false)
           description = changelogData.optString("description").takeIf { it.isNotEmpty() }
           imageUrl = changelogData.optString("image").takeIf { it.isNotEmpty() }
 
@@ -1022,7 +973,7 @@ suspend fun checkForUpdate(
           }
         } catch (e: Exception) {
           var body =
-            rawBody.ifBlank { context.getString(R.string.no_changelog_available) }
+            targetRelease.optString("body", context.getString(R.string.no_changelog_available))
 
           val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
           val match = imageRegex.find(body)
@@ -1035,12 +986,6 @@ suspend fun checkForUpdate(
           changelogList.addAll(parsedSections)
         }
 
-        val requiresManualMigration =
-          neko.music.app.config.NekoUpdateConfig.requiresManualMigration(
-            releaseBody = rawBody,
-            manualMigrationFromChangelog = manualMigrationFromChangelog,
-          )
-
         val publishedAt = targetRelease.getString("published_at")
         val formattedReleaseDate = formatGitHubDate(publishedAt)
         val assets = targetRelease.optJSONArray("assets") ?: JSONArray()
@@ -1049,7 +994,7 @@ suspend fun checkForUpdate(
         val apkSizeInMB = selectedApk?.sizeInMB ?: ""
         val apkDownloadUrl = selectedApk?.downloadUrl ?: ""
 
-        if (apkDownloadUrl.isNotEmpty() || (requiresManualMigration && releaseHtmlUrl.isNotBlank())) {
+        if (apkDownloadUrl.isNotEmpty()) {
           withContext(Dispatchers.Main) {
             onSuccess(
               displayTag,
@@ -1060,8 +1005,6 @@ suspend fun checkForUpdate(
               description,
               imageUrl,
               apkDownloadUrl,
-              requiresManualMigration,
-              releaseHtmlUrl,
             )
           }
           return@withContext
@@ -1069,7 +1012,7 @@ suspend fun checkForUpdate(
       }
 
       withContext(Dispatchers.Main) {
-        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null, false, "")
+        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null)
       }
     } catch (e: Exception) {
       Log.e("UpdateCheck", "Error checking for updates: ${e.message}", e)
@@ -1146,9 +1089,17 @@ fun getLocalChangelogFallback(currentVersion: String): WhatsNewInfo? {
   }
 }
 
+data class ReleaseDownloadAsset(
+  val name: String,
+  val downloadUrl: String,
+  val sizeBytes: Long,
+)
+
 data class WhatsNewInfo(
   val changelog: List<ChangelogSection>,
   val description: String?,
+  val downloadAssets: List<ReleaseDownloadAsset> = emptyList(),
+  val releaseUrl: String = "",
 )
 
 /**
@@ -1192,6 +1143,10 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
       }
       val release = matchedRelease ?: return@withContext null
       val tag = release.getString("tag_name")
+      val releaseUrl =
+        release.optString("html_url").takeIf { it.isNotBlank() }
+          ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(tag)
+      val downloadAssets = parseReleaseDownloadAssets(release.optJSONArray("assets"))
 
       val changelogList = mutableListOf<ChangelogSection>()
       var description: String? = null
@@ -1225,7 +1180,7 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
       }
 
       if (changelogList.isEmpty() && description.isNullOrBlank()) return@withContext null
-      WhatsNewInfo(changelogList, description)
+      WhatsNewInfo(changelogList, description, downloadAssets, releaseUrl)
     } catch (e: Exception) {
       Log.e("WhatsNew", "Failed to fetch changelog for version $currentVersion: ${e.message}", e)
       null
@@ -1265,29 +1220,178 @@ fun WhatsNewDialog(
           )
         }
       }
-      effectiveSections.forEach { section ->
-        if (section.title.isNotBlank()) {
-          item {
-            Text(
-              text = section.title,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
-            )
+      val hasMobileDownloads = info.downloadAssets.isNotEmpty() || info.releaseUrl.isNotBlank()
+      effectiveSections
+        .filterNot { hasMobileDownloads && it.title.equals("Downloads", ignoreCase = true) }
+        .forEach { section ->
+          if (section.title.isNotBlank()) {
+            item {
+              Text(
+                text = section.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+              )
+            }
+          }
+          itemsIndexed(section.items) { index, changelogItem ->
+            val shape =
+              when {
+                section.items.size == 1 -> detachedItemShape()
+                index == 0 -> leadingItemShape()
+                index == section.items.size - 1 -> endItemShape()
+                else -> middleItemShape()
+              }
+            ChangelogItem(text = changelogItem, shape = shape)
+            if (index != section.items.size - 1) {
+              Spacer(modifier = Modifier.height(2.dp))
+            }
           }
         }
-        itemsIndexed(section.items) { index, changelogItem ->
-          val shape =
-            when {
-              section.items.size == 1 -> detachedItemShape()
-              index == 0 -> leadingItemShape()
-              index == section.items.size - 1 -> endItemShape()
-              else -> middleItemShape()
-            }
-          ChangelogItem(text = changelogItem, shape = shape)
-          if (index != section.items.size - 1) {
-            Spacer(modifier = Modifier.height(2.dp))
+      if (hasMobileDownloads) {
+        item {
+          MobileReleaseDownloadsSection(
+            assets = info.downloadAssets,
+            releaseUrl = info.releaseUrl,
+            modifier = Modifier.padding(top = 12.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+fun parseReleaseDownloadAssets(assetsArray: JSONArray?): List<ReleaseDownloadAsset> {
+  if (assetsArray == null) return emptyList()
+  val list = mutableListOf<ReleaseDownloadAsset>()
+  for (i in 0 until assetsArray.length()) {
+    val obj = assetsArray.optJSONObject(i) ?: continue
+    val name = obj.optString("name", "")
+    val url = obj.optString("browser_download_url", "")
+    val size = obj.optLong("size", 0L)
+    if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+      list.add(ReleaseDownloadAsset(name = name, downloadUrl = url, sizeBytes = size))
+    }
+  }
+  return list.sortedBy { asset ->
+    when {
+      asset.name.contains("arm64", ignoreCase = true) -> 0
+      asset.name.contains("universal", ignoreCase = true) -> 1
+      else -> 2
+    }
+  }
+}
+
+@Composable
+fun MobileReleaseDownloadsSection(
+  assets: List<ReleaseDownloadAsset>,
+  releaseUrl: String,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(
+      text = "Downloads",
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
+      color = MaterialTheme.colorScheme.primary,
+    )
+
+    if (assets.isNotEmpty()) {
+      assets.forEach { asset ->
+        val label =
+          when {
+            asset.name.contains("arm64", ignoreCase = true) -> "Download ARM64 APK"
+            asset.name.contains("universal", ignoreCase = true) -> "Download Universal APK"
+            else -> "Download ${asset.name}"
           }
+        val sizeText =
+          if (asset.sizeBytes > 0L) {
+            String.format(java.util.Locale.US, "%.1f MB", asset.sizeBytes / (1024.0 * 1024.0))
+          } else {
+            ""
+          }
+        val archHint =
+          when {
+            asset.name.contains("arm64", ignoreCase = true) -> "Recommended for most devices"
+            asset.name.contains("universal", ignoreCase = true) -> "All architectures"
+            else -> asset.name
+          }
+        val subtitle = if (sizeText.isNotEmpty()) "$archHint • $sizeText" else archHint
+
+        Surface(
+          onClick = {
+            ContextCompat.startActivity(
+              context,
+              Intent(Intent.ACTION_VIEW, Uri.parse(asset.downloadUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              },
+              null,
+            )
+          },
+          shape = RoundedCornerShape(16.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.download),
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+              )
+            }
+          }
+        }
+      }
+    } else if (releaseUrl.isNotBlank()) {
+      Surface(
+        onClick = {
+          ContextCompat.startActivity(
+            context,
+            Intent(Intent.ACTION_VIEW, Uri.parse(releaseUrl)).apply {
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            null,
+          )
+        },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.download),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(20.dp),
+          )
+          Text(
+            text = "Open Release Downloads",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
         }
       }
     }
