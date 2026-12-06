@@ -56,6 +56,9 @@ object NekoUpdateConfig {
   fun changelogUrl(tag: String): String =
     "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/changelog.json"
 
+  fun changelogMarkdownUrl(ref: String = "main"): String =
+    "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/$ref/CHANGELOG.md"
+
   /**
    * Evaluates whether an update dialog should be automatically surfaced on startup for [latestVersion],
    * taking into account version comparison and previously dismissed versions.

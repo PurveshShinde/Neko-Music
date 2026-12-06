@@ -193,7 +193,7 @@ fun UpdateScreen(navController: NavHostController) {
       delay(1000L)
       checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, date, description, imageUrl, apkUrl, _ ->
           saveLastCheckedTime(
             context,
             LocalDateTime.now().format(DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a"))
@@ -909,12 +909,13 @@ suspend fun checkForUpdate(
       description: String?,
       imageUrl: String?,
       apkUrl: String?,
+      downloadAssets: List<ReleaseDownloadAsset>,
     ) -> Unit,
   onError: () -> Unit,
 ) {
   withContext(Dispatchers.IO) {
     if (!neko.music.app.config.NekoUpdateConfig.isConfigured) {
-      onSuccess("", false, emptyList(), "", "", null, null, null)
+      onSuccess("", false, emptyList(), "", "", null, null, null, emptyList())
       return@withContext
     }
     try {
@@ -925,7 +926,7 @@ suspend fun checkForUpdate(
       // Ignore drafts
       if (targetRelease.optBoolean("draft", false)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, emptyList())
         }
         return@withContext
       }
@@ -934,7 +935,7 @@ suspend fun checkForUpdate(
       val isPrerelease = targetRelease.optBoolean("prerelease", false)
       if (isPrerelease && !getBetaUpdatesSetting(context)) {
         withContext(Dispatchers.Main) {
-          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null)
+          onSuccess(BuildConfig.VERSION_NAME, false, emptyList(), "", "", null, null, null, emptyList())
         }
         return@withContext
       }
@@ -972,8 +973,7 @@ suspend fun checkForUpdate(
             changelogList.add(ChangelogSection(title, itemsList))
           }
         } catch (e: Exception) {
-          var body =
-            targetRelease.optString("body", context.getString(R.string.no_changelog_available))
+          var body = targetRelease.optString("body", "")
 
           val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
           val match = imageRegex.find(body)
@@ -981,9 +981,15 @@ suspend fun checkForUpdate(
             imageUrl = match.groupValues[2]
             body = body.replace(match.value, "").trim()
           }
-          val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
-          description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
-          changelogList.addAll(parsedSections)
+          if (isGenericReleaseBody(body)) {
+            val (repoDesc, repoSections) = fetchChangelogFromRepoMarkdown(tagWithPrefix)
+            description = repoDesc
+            changelogList.addAll(repoSections)
+          } else {
+            val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
+            description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
+            changelogList.addAll(parsedSections)
+          }
         }
 
         val publishedAt = targetRelease.getString("published_at")
@@ -991,6 +997,7 @@ suspend fun checkForUpdate(
         val assets = targetRelease.optJSONArray("assets") ?: JSONArray()
 
         val selectedApk = selectBestApkAsset(assets)
+        val downloadAssets = parseReleaseDownloadAssets(assets)
         val apkSizeInMB = selectedApk?.sizeInMB ?: ""
         val apkDownloadUrl = selectedApk?.downloadUrl ?: ""
 
@@ -1005,6 +1012,7 @@ suspend fun checkForUpdate(
               description,
               imageUrl,
               apkDownloadUrl,
+              downloadAssets,
             )
           }
           return@withContext
@@ -1012,7 +1020,7 @@ suspend fun checkForUpdate(
       }
 
       withContext(Dispatchers.Main) {
-        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null)
+        onSuccess(currentVersion, false, emptyList(), "", "", null, null, null, emptyList())
       }
     } catch (e: Exception) {
       Log.e("UpdateCheck", "Error checking for updates: ${e.message}", e)
@@ -1174,9 +1182,15 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
         var body = release.optString("body", "")
         val imageRegex = Regex("!\\[(.*?)\\]\\((.*?)\\)")
         imageRegex.find(body)?.let { match -> body = body.replace(match.value, "").trim() }
-        val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
-        description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
-        changelogList.addAll(parsedSections)
+        if (isGenericReleaseBody(body)) {
+          val (repoDesc, repoSections) = fetchChangelogFromRepoMarkdown(tag)
+          description = repoDesc
+          changelogList.addAll(repoSections)
+        } else {
+          val (parsedDesc, parsedSections) = parseMarkdownToSections(body)
+          description = parsedDesc ?: body.takeIf { parsedSections.isEmpty() }
+          changelogList.addAll(parsedSections)
+        }
       }
 
       if (changelogList.isEmpty() && description.isNullOrBlank()) return@withContext null
@@ -1220,9 +1234,8 @@ fun WhatsNewDialog(
           )
         }
       }
-      val hasMobileDownloads = info.downloadAssets.isNotEmpty() || info.releaseUrl.isNotBlank()
       effectiveSections
-        .filterNot { hasMobileDownloads && it.title.equals("Downloads", ignoreCase = true) }
+        .filterNot { it.title.equals("Downloads", ignoreCase = true) }
         .forEach { section ->
           if (section.title.isNotBlank()) {
             item {
@@ -1248,17 +1261,62 @@ fun WhatsNewDialog(
             }
           }
         }
-      if (hasMobileDownloads) {
-        item {
-          MobileReleaseDownloadsSection(
-            assets = info.downloadAssets,
-            releaseUrl = info.releaseUrl,
-            modifier = Modifier.padding(top = 12.dp),
-          )
-        }
-      }
     }
   }
+}
+
+private fun isGenericReleaseBody(body: String): Boolean {
+  val trimmed = body.trim()
+  if (trimmed.isBlank()) return true
+  return trimmed.contains("See the commit history", ignoreCase = true) ||
+    trimmed.contains("CHANGELOG.md for details", ignoreCase = true)
+}
+
+private fun fetchChangelogFromRepoMarkdown(tag: String): Pair<String?, List<ChangelogSection>> {
+  val refsToTry = listOf(tag, "main").distinct()
+  for (ref in refsToTry) {
+    try {
+      val markdown =
+        openTimedStream(neko.music.app.config.NekoUpdateConfig.changelogMarkdownUrl(ref))
+          .bufferedReader()
+          .use { it.readText() }
+      val extracted = extractChangelogForVersionFromMarkdown(markdown, tag)
+      if (extracted.first != null || extracted.second.isNotEmpty()) {
+        return extracted
+      }
+    } catch (_: Exception) {
+      // Try next ref
+    }
+  }
+  return Pair(null, emptyList())
+}
+
+internal fun extractChangelogForVersionFromMarkdown(
+  markdown: String,
+  targetVersion: String,
+): Pair<String?, List<ChangelogSection>> {
+  val cleanVersion = targetVersion.removePrefix("v").removePrefix("b").trim()
+  if (cleanVersion.isBlank()) return Pair(null, emptyList())
+
+  val lines = markdown.lines()
+  val headerRegex =
+    Regex("^##\\s+\\[?v?${Regex.escape(cleanVersion)}\\]?(?:\\s|$|-).*", RegexOption.IGNORE_CASE)
+  val startIndex = lines.indexOfFirst { headerRegex.matches(it.trim()) }
+  if (startIndex == -1) return Pair(null, emptyList())
+
+  val sectionLines = mutableListOf<String>()
+  for (i in (startIndex + 1) until lines.size) {
+    val line = lines[i]
+    val trimmed = line.trim()
+    if (trimmed.startsWith("## ") || trimmed == "---") break
+    sectionLines.add(line)
+  }
+
+  val sectionBody = sectionLines.joinToString("\n").trim()
+  if (sectionBody.isBlank()) return Pair(null, emptyList())
+
+  val (parsedDesc, parsedSections) = parseMarkdownToSections(sectionBody)
+  return Pair(parsedDesc ?: sectionBody.takeIf { parsedSections.isEmpty() }, parsedSections)
 }
 
 fun parseReleaseDownloadAssets(assetsArray: JSONArray?): List<ReleaseDownloadAsset> {

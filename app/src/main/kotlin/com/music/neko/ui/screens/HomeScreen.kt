@@ -183,6 +183,19 @@ sealed class HomeSection(val id: String, val baseWeight: Int) {
 
   data object DailyDiscover : HomeSection("daily_discover", 80)
 
+  data object YourMusicYourMood : HomeSection("your_music_your_mood", 75)
+
+  data object MadeForYou : HomeSection("made_for_you", 72)
+
+  data object YourFavouriteArtists : HomeSection("your_favourite_artists", 65)
+
+  data object NewFromFavouriteArtists : HomeSection("new_from_favourite_artists", 55)
+
+  data class BecauseYouListenTo(val index: Int) :
+    HomeSection("because_you_listen_to_$index", 52)
+
+  data object DiscoverSomethingNew : HomeSection("discover_something_new", 45)
+
   data object KeepListening : HomeSection("keep_listening", 50)
 
   data object AccountPlaylists : HomeSection("account_playlists", 40)
@@ -580,7 +593,13 @@ fun HomeScreen(
   val keepListening by viewModel.keepListening.collectAsState()
   val similarRecommendations by viewModel.similarRecommendations.collectAsState()
   val accountPlaylists by viewModel.accountPlaylists.collectAsState()
-  val homePage by viewModel.homePage.collectAsState()
+  val homePage by viewModel.personalizedHomePage.collectAsState()
+  val yourMusicYourMood by viewModel.yourMusicYourMood.collectAsState()
+  val yourFavouriteArtists by viewModel.yourFavouriteArtists.collectAsState()
+  val madeForYouItems by viewModel.madeForYouItems.collectAsState()
+  val newFromFavouriteArtists by viewModel.newFromFavouriteArtists.collectAsState()
+  val becauseYouListenToArtists by viewModel.becauseYouListenToArtists.collectAsState()
+  val discoverSomethingNew by viewModel.discoverSomethingNew.collectAsState()
   val explorePage by viewModel.explorePage.collectAsState()
   val dailyDiscover by viewModel.dailyDiscover.collectAsState()
   val communityPlaylists by viewModel.communityPlaylists.collectAsState()
@@ -808,6 +827,12 @@ fun HomeScreen(
       forgottenFavorites,
       communityPlaylists,
       similarRecommendations,
+      yourMusicYourMood,
+      yourFavouriteArtists,
+      madeForYouItems,
+      newFromFavouriteArtists,
+      becauseYouListenToArtists,
+      discoverSomethingNew,
       homePage?.sections,
       explorePage?.moodAndGenres,
       aiRecommendedPlaylist,
@@ -837,12 +862,32 @@ fun HomeScreen(
       if (heroSongs.isNotEmpty() && selectedChip == null) list.add(HomeSection.HeroCarousel)
       if (communityPlaylists?.isNotEmpty() == true) list.add(HomeSection.FromTheCommunity)
       if (dailyDiscover?.isNotEmpty() == true) list.add(HomeSection.DailyDiscover)
+      if (selectedChip == null && yourMusicYourMood.isNotEmpty())
+        list.add(HomeSection.YourMusicYourMood)
+      if (selectedChip == null && madeForYouItems.isNotEmpty())
+        list.add(HomeSection.MadeForYou)
+      if (selectedChip == null && yourFavouriteArtists.isNotEmpty())
+        list.add(HomeSection.YourFavouriteArtists)
+      if (selectedChip == null && newFromFavouriteArtists.isNotEmpty())
+        list.add(HomeSection.NewFromFavouriteArtists)
+      if (selectedChip == null) {
+        becauseYouListenToArtists.indices.forEach { i ->
+          list.add(HomeSection.BecauseYouListenTo(i))
+        }
+      }
+      if (selectedChip == null && discoverSomethingNew.isNotEmpty())
+        list.add(HomeSection.DiscoverSomethingNew)
       if (keepListening?.isNotEmpty() == true) list.add(HomeSection.KeepListening)
       if (accountPlaylists?.isNotEmpty() == true) list.add(HomeSection.AccountPlaylists)
       if (forgottenFavorites?.isNotEmpty() == true) list.add(HomeSection.ForgottenFavorites)
 
-      similarRecommendations?.indices?.forEach { i ->
-        list.add(HomeSection.SimilarRecommendation(i))
+      val shownArtistIds =
+        if (selectedChip == null) becauseYouListenToArtists.map { it.title.id }.toSet()
+        else emptySet()
+      similarRecommendations?.forEachIndexed { i, rec ->
+        if (rec.title.id !in shownArtistIds) {
+          list.add(HomeSection.SimilarRecommendation(i))
+        }
       }
 
       homePage?.sections?.indices?.forEach { i -> list.add(HomeSection.HomePageSection(i)) }
@@ -886,8 +931,13 @@ fun HomeScreen(
             HomeSection.SpeedDial to 100,
             HomeSection.FromTheCommunity to 80,
             HomeSection.DailyDiscover to 70,
+            HomeSection.YourMusicYourMood to 68,
+            HomeSection.MadeForYou to 65,
+            HomeSection.YourFavouriteArtists to 62,
             HomeSection.KeepListening to 60,
+            HomeSection.NewFromFavouriteArtists to 55,
             HomeSection.AccountPlaylists to 50,
+            HomeSection.DiscoverSomethingNew to 45,
             HomeSection.ForgottenFavorites to 40,
             HomeSection.MoodAndGenres to 10
           )
@@ -1874,6 +1924,157 @@ fun HomeScreen(
                         },
                         modifier = Modifier.padding(6.dp).width(180.dp)
                       )
+                    }
+                  }
+                }
+              }
+            }
+            HomeSection.YourMusicYourMood -> {
+              if (yourMusicYourMood.isNotEmpty()) {
+                item(key = "your_music_your_mood_title") {
+                  NavigationTitle(
+                    title = "Your Music, Your Mood",
+                    modifier = Modifier.animateItem(),
+                    onPlayAllClick = {
+                      playerConnection.playQueue(
+                        ListQueue(
+                          title = "Your Music, Your Mood",
+                          items = yourMusicYourMood.distinctBy { it.id }.map { it.toMediaItem() }
+                        )
+                      )
+                    }
+                  )
+                }
+                item(key = "your_music_your_mood_list") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(items = yourMusicYourMood.distinctBy { it.id }, key = { "ymym_${it.id}" }) {
+                      localGridItem(it)
+                    }
+                  }
+                }
+              }
+            }
+            HomeSection.MadeForYou -> {
+              if (madeForYouItems.isNotEmpty()) {
+                item(key = "made_for_you_title") {
+                  NavigationTitle(title = "Made for You", modifier = Modifier.animateItem())
+                }
+                item(key = "made_for_you_list") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(items = madeForYouItems.distinctBy { it.id }, key = { "mfy_${it.id}" }) {
+                      ytGridItem(it)
+                    }
+                  }
+                }
+              }
+            }
+            HomeSection.YourFavouriteArtists -> {
+              if (yourFavouriteArtists.isNotEmpty()) {
+                item(key = "your_fav_artists_title") {
+                  NavigationTitle(title = "Your Favourite Artists", modifier = Modifier.animateItem())
+                }
+                item(key = "your_fav_artists_list") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(
+                      items = yourFavouriteArtists.distinctBy { it.id },
+                      key = { "yfa_${it.id}" }
+                    ) {
+                      localGridItem(it)
+                    }
+                  }
+                }
+              }
+            }
+            HomeSection.NewFromFavouriteArtists -> {
+              if (newFromFavouriteArtists.isNotEmpty()) {
+                item(key = "new_from_fav_artists_title") {
+                  NavigationTitle(
+                    title = "New From Your Favourite Artists",
+                    modifier = Modifier.animateItem()
+                  )
+                }
+                item(key = "new_from_fav_artists_list") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(
+                      items = newFromFavouriteArtists.distinctBy { it.id },
+                      key = { "nffa_${it.id}" }
+                    ) {
+                      ytGridItem(it)
+                    }
+                  }
+                }
+              }
+            }
+            is HomeSection.BecauseYouListenTo -> {
+              val rec = becauseYouListenToArtists.getOrNull(section.index)
+              rec?.let {
+                item(key = "because_you_listen_title_${section.index}_${rec.title.id}") {
+                  NavigationTitle(
+                    label = "Because you listen to",
+                    title = rec.title.title,
+                    thumbnail =
+                      rec.title.thumbnailUrl?.let { thumbnailUrl ->
+                        {
+                          val shape = RoundedCornerShape(ThumbnailCornerRadius)
+                          AsyncImage(
+                            model = thumbnailUrl,
+                            contentDescription = null,
+                            modifier = Modifier.size(ListThumbnailSize).clip(shape)
+                          )
+                        }
+                      },
+                    onClick = { navController.navigate("artist/${rec.title.id}") },
+                    modifier = Modifier.animateItem()
+                  )
+                }
+                item(key = "because_you_listen_list_${section.index}_${rec.title.id}") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(rec.items.distinctBy { it.id }, key = { "byl_${section.index}_${it.id}" }) {
+                      ytGridItem(it)
+                    }
+                  }
+                }
+              }
+            }
+            HomeSection.DiscoverSomethingNew -> {
+              if (discoverSomethingNew.isNotEmpty()) {
+                item(key = "discover_something_new_title") {
+                  NavigationTitle(
+                    title = "Discover Something New",
+                    modifier = Modifier.animateItem()
+                  )
+                }
+                item(key = "discover_something_new_list") {
+                  LazyRow(
+                    contentPadding =
+                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+                    modifier = Modifier.animateItem()
+                  ) {
+                    items(
+                      items = discoverSomethingNew.distinctBy { it.id },
+                      key = { "dsn_${it.id}" }
+                    ) {
+                      ytGridItem(it)
                     }
                   }
                 }

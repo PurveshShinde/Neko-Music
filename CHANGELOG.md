@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.2.7] - 2026-12-06
+
+Major personalization update introducing tailored Home and Podcast recommendations alongside key bug fixes.
+
+### Added
+- **Personalized Home Screen:** Added *Your Music, Your Mood*, *Made for You*, *Your Favourite Artists*, *New From Your Favourite Artists*, *Because You Listen To*, and *Discover Something New* sections powered by your listening history, liked songs, and followed artists.
+- **Personalized Podcast Experience:** Added *Made for You*, *Because You Listen To*, *Your Top Categories*, *New Episodes From Your Interests*, feed customization (reorder, hide, and reset sections), and recommendation feedback (*More like this*, *Not interested*, *Don't recommend this creator*).
+
+### Fixed
+- **In-App Updater & Changelog:** Fixed the Update Available and What's New dialogs to display the actual release changelog directly inside the app, and moved direct ARM64 and Universal APK download options to the Update Available dialog.
+- **Artist Profile Thumbnails:** Fixed missing artist profile images in *Your Favourite Artists* by automatically loading missing artist artwork.
+- **Podcast Listening & Deduplication:** Improved session listening duration tracking and deduplicated new podcast episodes.
+
+---
+
 ## [0.0.5] - 2026-11-23
 
 Listen Together physical device room creation fix with Protobuf Lite code shrinker rules, and full Echo Music 1.4.8 UI parity.

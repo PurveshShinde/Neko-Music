@@ -546,6 +546,13 @@ class MainActivity : ComponentActivity() {
     var availableUpdateSize by remember {
       androidx.compose.runtime.mutableStateOf<String?>(null)
     }
+    var availableUpdateDownloadAssets by remember {
+      androidx.compose.runtime.mutableStateOf<
+        List<neko.music.app.echomusic.updater.ReleaseDownloadAsset>
+      >(
+        emptyList()
+      )
+    }
     var whatsNewInfo by remember {
       androidx.compose.runtime.mutableStateOf<neko.music.app.echomusic.updater.WhatsNewInfo?>(
         null
@@ -621,7 +628,7 @@ class MainActivity : ComponentActivity() {
         delay(2000L)
         checkForUpdate(
           context = context,
-          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl ->
+          onSuccess = { latestVersion, isAvailable, changelog, size, _, description, _, apkUrl, downloadAssets ->
             val currentVersion = BuildConfig.VERSION_NAME
             Log.d(
               "UpdateCheck",
@@ -644,6 +651,7 @@ class MainActivity : ComponentActivity() {
                 availableUpdateDescription = description
                 availableUpdateSize = size
                 availableUpdateApkUrl = apkUrl
+                availableUpdateDownloadAssets = downloadAssets
                 showUpdateDialog = true
               }
             }
@@ -762,6 +770,7 @@ class MainActivity : ComponentActivity() {
           description = availableUpdateDescription,
           apkUrl = availableUpdateApkUrl,
           fileSize = availableUpdateSize,
+          downloadAssets = availableUpdateDownloadAssets,
           onDismiss = {
             neko.music.app.echomusic.updater.saveDismissedUpdateVersion(
               context,

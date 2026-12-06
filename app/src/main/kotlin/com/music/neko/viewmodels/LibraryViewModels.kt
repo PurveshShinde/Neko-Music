@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -390,7 +391,7 @@ constructor(
 
   val podcasts = followed.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-  /** Latest episodes of the first [MAX_SHOWS] followed shows, newest first. */
+  /** Latest episodes of the first [MAX_SHOWS] followed or recently listened shows, newest first. */
   val newEpisodes = MutableStateFlow<List<SongItem>>(emptyList())
   private var newEpisodesFor: Set<String>? = null
   private var newEpisodesAtMs = 0L
@@ -400,9 +401,208 @@ constructor(
   val isLoadingMore = MutableStateFlow(false)
   private var recommendationsAtMs = 0L
 
+  data class PodcastListeningPatterns(
+    val totalListenedMs: Long = 0L,
+    val completedCount: Int = 0,
+    val topShowIds: List<String> = emptyList(),
+    val topShowNames: Map<String, String> = emptyMap(),
+    val recentShowIds: List<String> = emptyList(),
+  )
+
+  val listeningPatterns =
+    neko.music.app.utils.PodcastProgress.entries
+      .map { entries ->
+        val values = entries.values
+        val totalListened = values.sumOf { it.listenedDurationMs }
+        val completed = values.count { it.finished }
+        val showScores = mutableMapOf<String, Double>()
+        val showNames = mutableMapOf<String, String>()
+        values.forEach { ep ->
+          val showId = ep.showBrowseId ?: return@forEach
+          ep.show?.let { showNames[showId] = it }
+          val freq = (ep.playCount.coerceAtLeast(1)).toDouble()
+          val completion = if (ep.finished) 1.5 else (ep.fraction ?: 0f).toDouble()
+          showScores[showId] = (showScores[showId] ?: 0.0) + freq + completion
+        }
+        val topShows = showScores.entries.sortedByDescending { it.value }.map { it.key }
+        val recentShows =
+          values
+            .filter { it.showBrowseId != null }
+            .sortedByDescending { it.updatedAt }
+            .mapNotNull { it.showBrowseId }
+            .distinct()
+        PodcastListeningPatterns(
+          totalListenedMs = totalListened,
+          completedCount = completed,
+          topShowIds = topShows,
+          topShowNames = showNames,
+          recentShowIds = recentShows,
+        )
+      }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.Lazily, PodcastListeningPatterns())
+
+  private data class FeedbackState(
+    val likedIds: Set<String> = emptySet(),
+    val likedCreatorIds: Set<String> = emptySet(),
+    val notInterestedIds: Set<String> = emptySet(),
+    val blockedCreatorIds: Set<String> = emptySet(),
+  )
+
+  private val feedbackState =
+    combine(
+      neko.music.app.utils.PodcastPersonalizationStore.likedIds,
+      neko.music.app.utils.PodcastPersonalizationStore.likedCreatorIds,
+      neko.music.app.utils.PodcastPersonalizationStore.notInterestedIds,
+      neko.music.app.utils.PodcastPersonalizationStore.blockedCreatorIds,
+    ) { liked, likedCreators, notInterested, blocked ->
+      FeedbackState(liked, likedCreators, notInterested, blocked)
+    }
+
+  val madeForYouItems =
+    combine(
+      podcastPage,
+      followed,
+      neko.music.app.utils.PodcastProgress.entries,
+      feedbackState,
+    ) { page, followedShows, progressMap, feedback ->
+      val followedIds = followedShows.mapNotNull { it.playlist.browseId }.toSet()
+      val recentShowIds =
+        progressMap.values.sortedByDescending { it.updatedAt }.mapNotNull { it.showBrowseId }.toSet()
+      val allItems = page?.sections?.flatMap { it.items }.orEmpty().distinctBy { it.id }
+      allItems
+        .filterNot { item ->
+          item.id in feedback.notInterestedIds || isCreatorBlocked(item, feedback.blockedCreatorIds)
+        }
+        .sortedByDescending { item ->
+          var score = 0.0
+          val progress = progressMap[item.id]
+          if (item.id in feedback.likedIds) score += 3.0
+          if (isCreatorLiked(item, feedback.likedCreatorIds)) score += 4.0
+          if (item.id in followedIds) score += 3.0
+          val artistIds = itemArtistIds(item)
+          if (artistIds.any { it in followedIds }) score += 3.0
+          if (artistIds.any { it in recentShowIds }) score += 2.5
+          if (progress?.finished == true) score -= 5.0
+          score
+        }
+        .take(15)
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+  val becauseYouListenToSections =
+    combine(
+      podcastPage,
+      listeningPatterns,
+      feedbackState,
+    ) { page, patterns, feedback ->
+      val sections = page?.sections.orEmpty()
+      if (sections.isEmpty() || patterns.topShowIds.isEmpty()) return@combine emptyList()
+      val usedIds = mutableSetOf<String>()
+      patterns.topShowIds.take(3).mapNotNull { showId ->
+        val showName = patterns.topShowNames[showId] ?: return@mapNotNull null
+        val matchingItems =
+          sections
+            .flatMap { it.items }
+            .filter { item ->
+              item.id !in feedback.notInterestedIds &&
+                item.id !in usedIds &&
+                !isCreatorBlocked(item, feedback.blockedCreatorIds) &&
+                (itemArtistIds(item).contains(showId) ||
+                  item.title.contains(showName, ignoreCase = true))
+            }
+            .distinctBy { it.id }
+            .take(10)
+        if (matchingItems.isEmpty()) return@mapNotNull null
+        usedIds.addAll(matchingItems.map { it.id })
+        HomePage.Section(
+          title = "Because you listen to $showName",
+          label = null,
+          thumbnail = null,
+          endpoint = null,
+          items = matchingItems,
+        )
+      }
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+  val topCategories =
+    combine(
+      podcastPage,
+      followed,
+      listeningPatterns,
+      feedbackState,
+      neko.music.app.utils.PodcastPersonalizationStore.pinnedCategories,
+    ) { page, followedShows, patterns, feedback, pinned ->
+      val followedIds = followedShows.mapNotNull { it.playlist.browseId }.toSet()
+      val engagedIds = followedIds + patterns.topShowIds.toSet()
+      val sections = page?.sections.orEmpty().filter { it.title.isNotBlank() }
+      sections
+        .sortedByDescending { section ->
+          var score = 0
+          if (section.title in pinned) score += 1000
+          score +=
+            section.items.count { item ->
+              itemArtistIds(item).any { it in engagedIds } ||
+                isCreatorLiked(item, feedback.likedCreatorIds)
+            }
+          score
+        }
+        .map { it.title }
+        .distinct()
+        .take(8)
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+  private fun itemArtistIds(item: com.music.innertube.models.YTItem): List<String> =
+    when (item) {
+      is SongItem -> item.artists.mapNotNull { it.id }
+      is com.music.innertube.models.AlbumItem -> item.artists?.mapNotNull { it.id }.orEmpty()
+      is PlaylistItem -> listOfNotNull(item.author?.id, item.id)
+      is com.music.innertube.models.ArtistItem -> listOf(item.id)
+    }
+
+  private fun isCreatorBlocked(item: com.music.innertube.models.YTItem, blocked: Set<String>): Boolean {
+    if (blocked.isEmpty()) return false
+    val ids = itemArtistIds(item)
+    if (ids.any { it in blocked }) return true
+    val names =
+      when (item) {
+        is SongItem -> item.artists.map { it.name }
+        is com.music.innertube.models.AlbumItem -> item.artists?.map { it.name }.orEmpty()
+        is PlaylistItem -> listOfNotNull(item.author?.name)
+        is com.music.innertube.models.ArtistItem -> listOf(item.title)
+      }
+    return names.any { it in blocked }
+  }
+
+  private fun isCreatorLiked(item: com.music.innertube.models.YTItem, likedCreators: Set<String>): Boolean {
+    if (likedCreators.isEmpty()) return false
+    val ids = itemArtistIds(item)
+    if (ids.any { it in likedCreators }) return true
+    val names =
+      when (item) {
+        is SongItem -> item.artists.map { it.name }
+        is com.music.innertube.models.AlbumItem -> item.artists?.map { it.name }.orEmpty()
+        is PlaylistItem -> listOfNotNull(item.author?.name)
+        is com.music.innertube.models.ArtistItem -> listOf(item.title)
+      }
+    return names.any { it in likedCreators }
+  }
+
   fun loadNewEpisodes(forceRefresh: Boolean = false) {
     viewModelScope.launch(Dispatchers.IO) {
-      val showIds = followed.first().mapNotNull { it.playlist.browseId }.toSet()
+      val followedIds = followed.first().mapNotNull { it.playlist.browseId }
+      val recentIds = listeningPatterns.value.recentShowIds
+      val showIds =
+        (followedIds + recentIds)
+          .filter { it.isNotBlank() }
+          .distinct()
+          .take(MAX_SHOWS)
+          .toSet()
       val now = System.currentTimeMillis()
       if (!forceRefresh && showIds == newEpisodesFor && now - newEpisodesAtMs < NEW_EPISODES_TTL_MS) {
         return@launch
@@ -420,6 +620,7 @@ constructor(
         results
           .filterNotNull()
           .flatten()
+          .distinctBy { it.id }
           .sortedByDescending { EpisodeDates.parse(it.publishedText, now) ?: 0L }
           .take(MAX_EPISODES)
       if (results.none { it == null }) {

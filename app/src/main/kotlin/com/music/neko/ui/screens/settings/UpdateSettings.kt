@@ -104,7 +104,7 @@ fun UpdateSettings(
     if (neko.music.app.config.NekoUpdateConfig.isConfigured) {
       neko.music.app.echomusic.updater.checkForUpdate(
         context = context,
-        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
+        onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, downloadAssets ->
           saveUpdateAvailableState(context, isAvailable)
           if (isAvailable) {
             updateVersion = tag
@@ -112,6 +112,7 @@ fun UpdateSettings(
             updateDescription = description
             updateSize = size
             updateApkUrl = apkUrl
+            releaseDownloadAssets = downloadAssets
           }
         },
         onError = {}
@@ -147,6 +148,7 @@ fun UpdateSettings(
       description = updateDescription,
       apkUrl = updateApkUrl,
       fileSize = updateSize,
+      downloadAssets = releaseDownloadAssets,
       onDismiss = { showUpdateDialog = false },
     )
   }
@@ -190,7 +192,7 @@ fun UpdateSettings(
                 coroutineScope.launch {
                   neko.music.app.echomusic.updater.checkForUpdate(
                     context = context,
-                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl ->
+                    onSuccess = { tag, isAvailable, changelog, size, _, description, _, apkUrl, downloadAssets ->
                       saveUpdateAvailableState(context, isAvailable)
                       if (isAvailable) {
                         updateVersion = tag
@@ -198,6 +200,7 @@ fun UpdateSettings(
                         updateDescription = description
                         updateSize = size
                         updateApkUrl = apkUrl
+                        releaseDownloadAssets = downloadAssets
                         showUpdateDialog = true
                       }
                     },

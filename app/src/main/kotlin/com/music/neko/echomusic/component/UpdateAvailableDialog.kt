@@ -23,6 +23,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
 import neko.music.app.echomusic.updater.ChangelogSection
+import neko.music.app.echomusic.updater.MobileReleaseDownloadsSection
+import neko.music.app.echomusic.updater.ReleaseDownloadAsset
 import neko.music.app.echomusic.updater.downloadmanager.CustomDownloadManager
 import neko.music.app.echomusic.updater.installDownloadedApk
 import neko.music.app.echomusic.updater.isApkValid
@@ -57,6 +59,7 @@ fun UpdateAvailableDialog(
   description: String?,
   apkUrl: String? = null,
   fileSize: String? = null,
+  downloadAssets: List<ReleaseDownloadAsset> = emptyList(),
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -223,7 +226,9 @@ fun UpdateAvailableDialog(
               }
 
               if (effectiveSections.isNotEmpty()) {
-                effectiveSections.forEach { section ->
+                effectiveSections
+                  .filterNot { downloadAssets.isNotEmpty() && it.title.equals("Downloads", ignoreCase = true) }
+                  .forEach { section ->
                   if (section.title.isNotBlank()) {
                     Text(
                       text = section.title,
@@ -254,6 +259,21 @@ fun UpdateAvailableDialog(
                 }
               }
             }
+          }
+        }
+
+        if ((downloadState == UpdateDownloadState.Idle || downloadState == UpdateDownloadState.Error) &&
+          downloadAssets.isNotEmpty()
+        ) {
+          Surface(
+            shape = blockShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+          ) {
+            MobileReleaseDownloadsSection(
+              assets = downloadAssets,
+              releaseUrl = neko.music.app.config.NekoUpdateConfig.releasePageUrl(version),
+              modifier = Modifier.padding(12.dp),
+            )
           }
         }
 

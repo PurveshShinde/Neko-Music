@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -28,16 +29,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -101,6 +111,25 @@ fun PodcastsScreen(
   val newEpisodes by viewModel.newEpisodes.collectAsState()
   val episodesInProgress = rememberEpisodesInProgress(limit = 10)
   val podcastPage by viewModel.podcastPage.collectAsState()
+  val madeForYou by viewModel.madeForYouItems.collectAsState()
+  val becauseYouListenTo by viewModel.becauseYouListenToSections.collectAsState()
+  val topCategories by viewModel.topCategories.collectAsState()
+  val listeningPatterns by viewModel.listeningPatterns.collectAsState()
+  val pinnedCategories by
+    neko.music.app.utils.PodcastPersonalizationStore.pinnedCategories.collectAsState()
+  val sectionOrder by
+    neko.music.app.utils.PodcastPersonalizationStore.sectionOrder.collectAsState()
+  val hiddenSections by
+    neko.music.app.utils.PodcastPersonalizationStore.hiddenSections.collectAsState()
+  val likedCreatorIds by
+    neko.music.app.utils.PodcastPersonalizationStore.likedCreatorIds.collectAsState()
+  val notInterestedIds by
+    neko.music.app.utils.PodcastPersonalizationStore.notInterestedIds.collectAsState()
+  val blockedCreatorIds by
+    neko.music.app.utils.PodcastPersonalizationStore.blockedCreatorIds.collectAsState()
+  var showCustomizeDialog by remember { mutableStateOf(false) }
+  var feedbackTargetItem by remember { mutableStateOf<YTItem?>(null) }
+  val context = androidx.compose.ui.platform.LocalContext.current
   val isLoading by viewModel.isLoading.collectAsState()
   val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
@@ -166,29 +195,7 @@ fun PodcastsScreen(
           },
           onLongClick = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            menuState.show {
-              when (item) {
-                is SongItem ->
-                  YouTubeSongMenu(
-                    song = item,
-                    navController = navController,
-                    onDismiss = menuState::dismiss,
-                  )
-                is AlbumItem ->
-                  YouTubeAlbumMenu(
-                    albumItem = item,
-                    navController = navController,
-                    onDismiss = menuState::dismiss,
-                  )
-                is ArtistItem -> YouTubeArtistMenu(artist = item, onDismiss = menuState::dismiss)
-                is PlaylistItem ->
-                  YouTubePlaylistMenu(
-                    playlist = item,
-                    coroutineScope = scope,
-                    onDismiss = menuState::dismiss,
-                  )
-              }
-            }
+            feedbackTargetItem = item
           },
         ),
     )
@@ -204,11 +211,30 @@ fun PodcastsScreen(
       contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
       modifier = Modifier.fillMaxSize(),
     ) {
+      val listeningMinutes = (listeningPatterns.totalListenedMs / 60_000L).toInt()
+      val listeningSummary =
+        when {
+          listeningMinutes > 0 && listeningPatterns.completedCount > 0 ->
+            "${listeningMinutes}m listened • ${listeningPatterns.completedCount} completed"
+          listeningMinutes > 0 -> "${listeningMinutes}m listened"
+          listeningPatterns.completedCount > 0 -> "${listeningPatterns.completedCount} completed"
+          else -> null
+        }
       podcastHome(
         followed = followedPodcasts,
         inProgress = episodesInProgress,
         newEpisodes = newEpisodes,
         navController = navController,
+        madeForYou = madeForYou,
+        becauseYouListenTo = becauseYouListenTo,
+        topCategories = topCategories,
+        pinnedCategories = pinnedCategories,
+        sectionOrder = sectionOrder,
+        hiddenSections = hiddenSections,
+        onPinCategory = { neko.music.app.utils.PodcastPersonalizationStore.togglePinCategory(it) },
+        onOpenCustomize = { showCustomizeDialog = true },
+        listeningSummaryText = listeningSummary,
+        ytGridItem = ytGridItem,
       )
 
       val sections = podcastPage?.sections.orEmpty()
@@ -379,5 +405,200 @@ fun PodcastsScreen(
         }
       }
     }
+  }
+
+  if (showCustomizeDialog) {
+    val labels =
+      mapOf(
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_CONTINUE_LISTENING to
+          "Continue Listening",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_MADE_FOR_YOU to "Made for You",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_BECAUSE_YOU_LISTEN to
+          "Because You Listen To",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_TOP_CATEGORIES to
+          "Your Top Categories",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_NEW_EPISODES to "New Episodes",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_YOUR_PODCASTS to "Your Podcasts",
+        neko.music.app.utils.PodcastPersonalizationStore.SECTION_CATEGORIES to
+          "Podcast Categories",
+      )
+    AlertDialog(
+      onDismissRequest = { showCustomizeDialog = false },
+      title = { Text("Customize Podcast Feed") },
+      text = {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          sectionOrder.forEachIndexed { index, key ->
+            val isVisible = key !in hiddenSections
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(
+                checked = isVisible,
+                onCheckedChange = {
+                  neko.music.app.utils.PodcastPersonalizationStore.toggleSectionVisibility(key)
+                },
+              )
+              Text(
+                text = labels[key] ?: key,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(
+                onClick = { neko.music.app.utils.PodcastPersonalizationStore.moveSection(key, -1) },
+                enabled = index > 0,
+              ) {
+                Icon(
+                  painter = painterResource(R.drawable.arrow_upward),
+                  contentDescription = "Move up",
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+              IconButton(
+                onClick = { neko.music.app.utils.PodcastPersonalizationStore.moveSection(key, 1) },
+                enabled = index < sectionOrder.lastIndex,
+              ) {
+                Icon(
+                  painter = painterResource(R.drawable.arrow_downward),
+                  contentDescription = "Move down",
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showCustomizeDialog = false }) {
+          Text(stringResource(android.R.string.ok))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { neko.music.app.utils.PodcastPersonalizationStore.resetToDefaults() }
+        ) {
+          Text("Reset")
+        }
+      },
+    )
+  }
+
+  feedbackTargetItem?.let { item ->
+    val creatorKey =
+      when (item) {
+        is SongItem -> item.artists.firstOrNull()?.let { it.id ?: it.name }
+        is AlbumItem -> item.artists?.firstOrNull()?.let { it.id ?: it.name }
+        is PlaylistItem -> item.author?.let { it.id ?: it.name } ?: item.id
+        is ArtistItem -> item.id
+      }
+    val isCreatorLiked = creatorKey != null && creatorKey in likedCreatorIds
+    val isNotInterested = item.id in notInterestedIds
+    val isCreatorBlocked = creatorKey != null && creatorKey in blockedCreatorIds
+
+    AlertDialog(
+      onDismissRequest = { feedbackTargetItem = null },
+      title = { Text(item.title, maxLines = 2) },
+      text = {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          TextButton(
+            onClick = {
+              if (creatorKey != null) {
+                if (isCreatorLiked) {
+                  neko.music.app.utils.PodcastPersonalizationStore.unlikeCreator(creatorKey)
+                } else {
+                  neko.music.app.utils.PodcastPersonalizationStore.likeCreator(creatorKey)
+                }
+              }
+              neko.music.app.utils.PodcastPersonalizationStore.toggleLike(item.id)
+              android.widget.Toast.makeText(
+                context,
+                if (isCreatorLiked) "Removed More Like This" else "We'll recommend more like this",
+                android.widget.Toast.LENGTH_SHORT,
+              ).show()
+              feedbackTargetItem = null
+            }
+          ) {
+            Text(if (isCreatorLiked) "Undo: More like this" else "More like this")
+          }
+
+          TextButton(
+            onClick = {
+              if (isNotInterested) {
+                neko.music.app.utils.PodcastPersonalizationStore.removeNotInterested(item.id)
+              } else {
+                neko.music.app.utils.PodcastPersonalizationStore.markNotInterested(item.id)
+              }
+              android.widget.Toast.makeText(
+                context,
+                if (isNotInterested) "Restored to recommendations" else "Marked as not interested",
+                android.widget.Toast.LENGTH_SHORT,
+              ).show()
+              feedbackTargetItem = null
+            }
+          ) {
+            Text(if (isNotInterested) "Undo: Not interested" else "Not interested")
+          }
+
+          if (creatorKey != null) {
+            TextButton(
+              onClick = {
+                if (isCreatorBlocked) {
+                  neko.music.app.utils.PodcastPersonalizationStore.unblockCreator(creatorKey)
+                } else {
+                  neko.music.app.utils.PodcastPersonalizationStore.blockCreator(creatorKey)
+                }
+                android.widget.Toast.makeText(
+                  context,
+                  if (isCreatorBlocked) "Creator unblocked" else "Creator hidden from recommendations",
+                  android.widget.Toast.LENGTH_SHORT,
+                ).show()
+                feedbackTargetItem = null
+              }
+            ) {
+              Text(
+                if (isCreatorBlocked) "Undo: Don't recommend this creator"
+                else "Don't recommend this creator"
+              )
+            }
+          }
+
+          TextButton(
+            onClick = {
+              feedbackTargetItem = null
+              menuState.show {
+                when (item) {
+                  is SongItem ->
+                    YouTubeSongMenu(
+                      song = item,
+                      navController = navController,
+                      onDismiss = menuState::dismiss,
+                    )
+                  is AlbumItem ->
+                    YouTubeAlbumMenu(
+                      albumItem = item,
+                      navController = navController,
+                      onDismiss = menuState::dismiss,
+                    )
+                  is ArtistItem -> YouTubeArtistMenu(artist = item, onDismiss = menuState::dismiss)
+                  is PlaylistItem ->
+                    YouTubePlaylistMenu(
+                      playlist = item,
+                      coroutineScope = scope,
+                      onDismiss = menuState::dismiss,
+                    )
+                }
+              }
+            }
+          ) {
+            Text("More options")
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { feedbackTargetItem = null }) {
+          Text(stringResource(android.R.string.cancel))
+        }
+      },
+    )
   }
 }

@@ -25,6 +25,10 @@ data class EpisodeProgress(
   val thumbnailUrl: String?,
   /** Removed by the user from Continue listening; playing it again brings it back. */
   val dismissed: Boolean = false,
+  /** Accumulated actual playback duration in milliseconds (excludes seek jumps). */
+  val listenedDurationMs: Long = 0L,
+  /** Number of distinct playback sessions or completions. */
+  val playCount: Int = 0,
 ) {
   /** Played fraction in 0..1, or null when the duration is unknown. */
   val fraction: Float?
@@ -201,18 +205,31 @@ object PodcastProgress {
     if (positionMs < MIN_POSITION_MS && existing == null) return
     val duration = durationMs.takeIf { it > 0 } ?: existing?.durationMs ?: 0L
     val finished = isNearEnd(positionMs, duration)
+    val now = System.currentTimeMillis()
+    val prevPos = existing?.positionMs ?: 0L
+    // Only count forward progress within a normal playback step (<= 60s) as actual listening time.
+    val sessionDeltaMs =
+      if (existing != null && positionMs > prevPos && (positionMs - prevPos) <= 60_000L) {
+        positionMs - prevPos
+      } else {
+        0L
+      }
+    val isNewSession =
+      existing == null || (now - existing.updatedAt) > 5 * 60_000L
     save(
       EpisodeProgress(
         id = metadata.id,
         positionMs = if (finished) 0L else positionMs,
         durationMs = duration,
         finished = finished || (existing?.finished == true && positionMs < MIN_POSITION_MS),
-        updatedAt = System.currentTimeMillis(),
+        updatedAt = now,
         title = metadata.title,
         show = metadata.artists.firstOrNull()?.name ?: existing?.show,
         showBrowseId = metadata.artists.firstOrNull()?.id ?: existing?.showBrowseId,
         thumbnailUrl = metadata.thumbnailUrl ?: existing?.thumbnailUrl,
         dismissed = existing?.dismissed == true,
+        listenedDurationMs = (existing?.listenedDurationMs ?: 0L) + sessionDeltaMs,
+        playCount = (existing?.playCount ?: 0) + if (isNewSession) 1 else 0,
       )
     )
   }
@@ -250,6 +267,8 @@ object PodcastProgress {
       .putOpt("showBrowseId", showBrowseId)
       .putOpt("thumbnail", thumbnailUrl)
       .put("dismissed", dismissed)
+      .put("listenedDurationMs", listenedDurationMs)
+      .put("playCount", playCount)
       .toString()
 
   private fun parse(id: String, json: String): EpisodeProgress? =
@@ -266,6 +285,8 @@ object PodcastProgress {
         showBrowseId = o.optString("showBrowseId").takeIf { it.isNotEmpty() },
         thumbnailUrl = o.optString("thumbnail").takeIf { it.isNotEmpty() },
         dismissed = o.optBoolean("dismissed"),
+        listenedDurationMs = o.optLong("listenedDurationMs", 0L),
+        playCount = o.optInt("playCount", 0),
       )
     } catch (e: Exception) {
       null

@@ -22,6 +22,8 @@ import com.music.innertube.utils.completed
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import neko.music.app.R
+import neko.music.app.constants.AlbumSortType
+import neko.music.app.constants.ArtistSortType
 import neko.music.app.constants.BlockedArtistsKey
 import neko.music.app.constants.DislikedSongsKey
 import neko.music.app.constants.HideExplicitKey
@@ -35,6 +37,7 @@ import neko.music.app.constants.RecommendationSourceKey
 import neko.music.app.constants.SongSortType
 import neko.music.app.db.MusicDatabase
 import neko.music.app.db.entities.Album
+import neko.music.app.db.entities.Artist as DbArtist
 import neko.music.app.db.entities.LocalItem
 import neko.music.app.db.entities.Song
 import neko.music.app.db.entities.SpeedDialItem
@@ -211,6 +214,345 @@ constructor(
 
   val allLocalItems = MutableStateFlow<List<LocalItem>>(emptyList())
   val allYtItems = MutableStateFlow<List<YTItem>>(emptyList())
+
+  private val tasteWindowStartMs: Long
+    get() = System.currentTimeMillis() - 86400000L * 7 * 2
+
+  private val fetchedArtistThumbnailIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+  val yourFavouriteArtists: StateFlow<List<DbArtist>> =
+    combine(
+      database.mostPlayedArtists(tasteWindowStartMs, limit = 20),
+      database.artistsBookmarked(ArtistSortType.NAME, false),
+      database.likedSongsByCreateDateAsc(),
+      database.albumsLiked(AlbumSortType.CREATE_DATE, true),
+      context.dataStore.data,
+    ) { mostPlayed, bookmarked, likedSongs, likedAlbums, prefs ->
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val scores = mutableMapOf<String, Double>()
+      val artistMap = mutableMapOf<String, DbArtist>()
+
+      mostPlayed.forEachIndexed { index, artist ->
+        artistMap[artist.id] = artist
+        scores[artist.id] = (scores[artist.id] ?: 0.0) + (20 - index).coerceAtLeast(1)
+      }
+      bookmarked.forEach { artist ->
+        artistMap[artist.id] = artist
+        scores[artist.id] = (scores[artist.id] ?: 0.0) + 15.0
+      }
+      likedSongs.forEach { song ->
+        song.artists.forEach { a ->
+          scores[a.id] = (scores[a.id] ?: 0.0) + 2.0
+        }
+      }
+      likedAlbums.forEach { album ->
+        album.artists.forEach { a ->
+          scores[a.id] = (scores[a.id] ?: 0.0) + 3.0
+        }
+      }
+
+      val ranked =
+        artistMap.values
+          .filter { artist ->
+            artist.artist.name !in blocked && artist.id !in blocked
+          }
+          .sortedByDescending { scores[it.id] ?: 0.0 }
+          .take(12)
+
+      val missingThumbs =
+        ranked.filter {
+          it.artist.thumbnailUrl.isNullOrBlank() &&
+            it.artist.isYouTubeArtist &&
+            !it.id.startsWith("LOCAL_ARTIST_") &&
+            fetchedArtistThumbnailIds.add(it.id)
+        }
+      if (missingThumbs.isNotEmpty()) {
+        viewModelScope.launch(Dispatchers.IO) {
+          missingThumbs.forEach { artist ->
+            YouTube.artist(artist.id).onSuccess { artistPage ->
+              database.query { update(artist.artist, artistPage) }
+            }
+          }
+        }
+      }
+
+      ranked
+    }
+      .flowOn(Dispatchers.IO)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val yourMusicYourMood: StateFlow<List<Song>> =
+    combine(
+      database.recentlyPlayedSongs(),
+      database.likedSongsByCreateDateAsc(),
+      database.mostPlayedSongs(tasteWindowStartMs, limit = 30),
+      carouselFilters,
+    ) { recent, liked, mostPlayed, filters ->
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val hideExplicit = prefs[HideExplicitKey] ?: false
+      val hideVideoSongs = prefs[HideVideoSongsKey] ?: false
+
+      val scores = mutableMapOf<String, Double>()
+      val songMap = mutableMapOf<String, Song>()
+
+      recent.forEachIndexed { idx, s ->
+        songMap[s.id] = s
+        scores[s.id] = (scores[s.id] ?: 0.0) + (15 - idx).coerceAtLeast(1)
+      }
+      liked.forEach { s ->
+        songMap[s.id] = s
+        scores[s.id] = (scores[s.id] ?: 0.0) + 8.0
+      }
+      mostPlayed.forEachIndexed { idx, s ->
+        songMap[s.id] = s
+        scores[s.id] = (scores[s.id] ?: 0.0) + (10 - idx / 3).coerceAtLeast(1)
+      }
+
+      songMap.values
+        .filter { s ->
+          s.id !in hidden &&
+            s.id !in disliked &&
+            s.artists.none { it.name in blocked || it.id in blocked } &&
+            (!hideExplicit || !s.song.explicit) &&
+            (!hideVideoSongs || !s.song.isVideo)
+        }
+        .sortedByDescending { scores[it.id] ?: 0.0 }
+        .take(16)
+    }
+      .flowOn(Dispatchers.IO)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val madeForYouItems: StateFlow<List<YTItem>> =
+    combine(
+      homePage,
+      similarRecommendations,
+      yourFavouriteArtists,
+      database.likedSongsByCreateDateAsc(),
+      carouselFilters,
+    ) { page, similar, favArtists, likedSongs, filters ->
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val favArtistIds = favArtists.map { it.id }.toSet()
+      val favArtistNames = favArtists.map { it.artist.name }.toSet()
+      val likedSongIds = likedSongs.map { it.id }.toSet()
+
+      val pool =
+        (similar.orEmpty().flatMap { it.items } + page?.sections.orEmpty().flatMap { it.items })
+          .distinctBy { it.id }
+          .filter { item ->
+            item.id !in hidden &&
+              item.id !in disliked &&
+              !isYtItemBlocked(item, blocked)
+          }
+
+      val scored =
+        pool.sortedByDescending { item ->
+          var score = 0.0
+          val (ids, names) = ytItemArtists(item)
+          if (ids.any { it in favArtistIds } || names.any { it in favArtistNames }) score += 5.0
+          if (item.id in likedSongIds) score += 2.0
+          score
+        }
+
+      // Limit to at most 2 items per primary artist to avoid over-recommending one artist.
+      val artistCounts = mutableMapOf<String, Int>()
+      val result = mutableListOf<YTItem>()
+      for (item in scored) {
+        val primaryArtist = ytItemArtists(item).second.firstOrNull().orEmpty()
+        if (primaryArtist.isNotEmpty()) {
+          val count = artistCounts[primaryArtist] ?: 0
+          if (count >= 2) continue
+          artistCounts[primaryArtist] = count + 1
+        }
+        result.add(item)
+        if (result.size >= 15) break
+      }
+      result
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val becauseYouListenToArtists: StateFlow<List<SimilarRecommendation>> =
+    combine(
+      similarRecommendations,
+      yourFavouriteArtists,
+      carouselFilters,
+    ) { similar, favArtists, filters ->
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val favOrder = favArtists.mapIndexed { index, artist -> artist.id to index }.toMap()
+
+      val usedIds = mutableSetOf<String>()
+      similar
+        .orEmpty()
+        .filter { rec ->
+          val artist = rec.title as? DbArtist ?: return@filter false
+          artist.id !in blocked && artist.artist.name !in blocked
+        }
+        .distinctBy { it.title.id }
+        .sortedBy { favOrder[it.title.id] ?: Int.MAX_VALUE }
+        .mapNotNull { rec ->
+          val filteredItems =
+            rec.items
+              .filter { item ->
+                item.id !in hidden &&
+                  item.id !in disliked &&
+                  item.id !in usedIds &&
+                  !isYtItemBlocked(item, blocked)
+              }
+              .distinctBy { it.id }
+              .take(12)
+          if (filteredItems.isEmpty()) return@mapNotNull null
+          usedIds.addAll(filteredItems.map { it.id })
+          rec.copy(items = filteredItems)
+        }
+        .take(3)
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val newFromFavouriteArtists: StateFlow<List<YTItem>> =
+    combine(
+      explorePage,
+      homePage,
+      yourFavouriteArtists,
+      carouselFilters,
+    ) { explore, page, favArtists, filters ->
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val favIds = favArtists.map { it.id }.toSet()
+      val favNamesLower = favArtists.map { it.artist.name.lowercase() }.toSet()
+      val favRank = favArtists.mapIndexed { idx, a -> a.id to idx }.toMap()
+      if (favIds.isEmpty() && favNamesLower.isEmpty()) return@combine emptyList()
+
+      val candidates =
+        (explore?.newReleaseAlbums.orEmpty() +
+            page?.sections.orEmpty().flatMap { it.items }.filterIsInstance<AlbumItem>())
+          .distinctBy { it.id }
+      candidates
+        .filter { item ->
+          item.id !in hidden &&
+            item.id !in disliked &&
+            !isYtItemBlocked(item, blocked) &&
+            run {
+              val (ids, names) = ytItemArtists(item)
+              ids.any { it in favIds } || names.any { it.lowercase() in favNamesLower }
+            }
+        }
+        .sortedBy { item ->
+          val ids = ytItemArtists(item).first
+          ids.mapNotNull { favRank[it] }.minOrNull() ?: Int.MAX_VALUE
+        }
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val discoverSomethingNew: StateFlow<List<YTItem>> =
+    combine(
+      dailyDiscover,
+      similarRecommendations,
+      yourFavouriteArtists,
+      database.likedSongsByCreateDateAsc(),
+      carouselFilters,
+    ) { discover, similar, favArtists, likedSongs, filters ->
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val likedIds = likedSongs.map { it.id }.toSet()
+      val favArtistNames = favArtists.take(3).map { it.artist.name }.toSet()
+
+      val pool =
+        (discover.orEmpty().map { it.recommendation } + similar.orEmpty().flatMap { it.items })
+          .distinctBy { it.id }
+          .filter { item ->
+            item.id !in hidden &&
+              item.id !in disliked &&
+              item.id !in likedIds &&
+              !isYtItemBlocked(item, blocked)
+          }
+
+      val artistCounts = mutableMapOf<String, Int>()
+      pool
+        .sortedBy { item ->
+          // Slightly deprioritize top-3 overplayed artists to encourage variety.
+          val names = ytItemArtists(item).second
+          if (names.any { it in favArtistNames }) 1 else 0
+        }
+        .filter { item ->
+          val primary = ytItemArtists(item).second.firstOrNull().orEmpty()
+          if (primary.isEmpty()) true
+          else {
+            val c = artistCounts[primary] ?: 0
+            if (c >= 2) false
+            else {
+              artistCounts[primary] = c + 1
+              true
+            }
+          }
+        }
+        .take(15)
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val personalizedHomePage: StateFlow<HomePage?> =
+    combine(
+      homePage,
+      yourFavouriteArtists,
+      carouselFilters,
+    ) { page, favArtists, filters ->
+      if (page == null) return@combine null
+      val (prefs, hidden) = filters
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      val favIds = favArtists.map { it.id }.toSet()
+      val favNames = favArtists.map { it.artist.name }.toSet()
+
+      val filteredSections =
+        page.sections.mapNotNull { section ->
+          val filteredItems =
+            section.items.filter { item ->
+              item.id !in hidden && item.id !in disliked && !isYtItemBlocked(item, blocked)
+            }
+          if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
+        }
+
+      val rankedSections =
+        if (selectedChip.value == null && (favIds.isNotEmpty() || favNames.isNotEmpty())) {
+          filteredSections.sortedByDescending { section ->
+            section.items.count { item ->
+              val (ids, names) = ytItemArtists(item)
+              ids.any { it in favIds } || names.any { it in favNames }
+            }
+          }
+        } else {
+          filteredSections
+        }
+
+      page.copy(sections = rankedSections)
+    }
+      .flowOn(Dispatchers.Default)
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+  private fun ytItemArtists(item: YTItem): Pair<List<String>, List<String>> =
+    when (item) {
+      is SongItem -> item.artists.mapNotNull { it.id } to item.artists.map { it.name }
+      is AlbumItem ->
+        item.artists?.mapNotNull { it.id }.orEmpty() to item.artists?.map { it.name }.orEmpty()
+      is PlaylistItem -> listOfNotNull(item.author?.id) to listOfNotNull(item.author?.name)
+      is com.music.innertube.models.ArtistItem -> listOf(item.id) to listOf(item.title)
+    }
+
+  private fun isYtItemBlocked(item: YTItem, blocked: Set<String>): Boolean {
+    if (blocked.isEmpty()) return false
+    val (ids, names) = ytItemArtists(item)
+    return ids.any { it in blocked } || names.any { it in blocked }
+  }
 
   val speedDialItems: StateFlow<List<YTItem>> =
     combine(database.speedDialDao.getAll(), keepListening, quickPicks) {
@@ -708,7 +1050,21 @@ constructor(
           }
 
       val results = (artistDeferreds + songDeferreds + albumDeferreds).awaitAll()
-      similarRecommendations.value = results.filterNotNull().shuffled()
+      val prefs = context.dataStore.data.first()
+      val hidden = database.hiddenFromQuickPicksSongIds().first().toSet()
+      val disliked = prefs[DislikedSongsKey].orEmpty().map { it.substringBefore("||") }.toSet()
+      val blocked = prefs[BlockedArtistsKey].orEmpty()
+      similarRecommendations.value =
+        results
+          .filterNotNull()
+          .mapNotNull { rec ->
+            val filtered =
+              rec.items.filter { item ->
+                item.id !in hidden && item.id !in disliked && !isYtItemBlocked(item, blocked)
+              }
+            if (filtered.isEmpty()) null else rec.copy(items = filtered)
+          }
+          .shuffled()
     }
   }
 
