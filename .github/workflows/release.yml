@@ -1,22 +1,121 @@
-name: Release Build and Publish
+name: Version-Based Release
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    branches: [ main ]
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  detect_version:
+    name: Detect & Validate Version Bump
+    runs-on: ubuntu-latest
+    if: github.actor != 'dependabot[bot]' && !startsWith(github.actor, 'dependabot')
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version_name: ${{ steps.check.outputs.version_name }}
+      version_code: ${{ steps.check.outputs.version_code }}
+
+    steps:
+      - name: Checkout Repository History
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check Version Bump
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          extract_code() {
+            sed -n -E 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' | head -n 1
+          }
+          extract_name() {
+            sed -n -E 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' | head -n 1
+          }
+
+          if [ -z "${BEFORE_SHA}" ] || printf '%s\n' "${BEFORE_SHA}" | grep -Eq '^0+$'; then
+            echo "No valid previous commit SHA (before='${BEFORE_SHA}'). Skipping release safely."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BEFORE_SHA}:app/build.gradle.kts" 2>/dev/null; then
+            echo "Previous commit ${BEFORE_SHA} has no app/build.gradle.kts. Skipping release safely."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NEW_FILE=$(git show "${CURRENT_SHA}:app/build.gradle.kts")
+          NEW_CODE=$(printf '%s\n' "$NEW_FILE" | extract_code)
+          NEW_NAME=$(printf '%s\n' "$NEW_FILE" | extract_name)
+
+          if [ -z "$NEW_CODE" ] || [ -z "$NEW_NAME" ]; then
+            echo "ERROR: Could not extract versionCode or versionName from app/build.gradle.kts at ${CURRENT_SHA}"
+            exit 1
+          fi
+
+          OLD_FILE=$(git show "${BEFORE_SHA}:app/build.gradle.kts")
+          OLD_CODE=$(printf '%s\n' "$OLD_FILE" | extract_code)
+          OLD_NAME=$(printf '%s\n' "$OLD_FILE" | extract_name)
+
+          echo "Previous version: versionName='$OLD_NAME', versionCode='$OLD_CODE'"
+          echo "Current version:  versionName='$NEW_NAME', versionCode='$NEW_CODE'"
+
+          if [ "$NEW_NAME" = "$OLD_NAME" ]; then
+            echo "versionName is unchanged. Skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! printf '%s\n' "$NEW_NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'; then
+            echo "ERROR: Invalid versionName format '$NEW_NAME'"
+            exit 1
+          fi
+
+          if [ "$NEW_CODE" -le "${OLD_CODE:-0}" ]; then
+            echo "ERROR: versionName changed ($OLD_NAME -> $NEW_NAME), but versionCode did not increase ($OLD_CODE -> $NEW_CODE)."
+            exit 1
+          fi
+
+          TAG="v${NEW_NAME}"
+          if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then
+            echo "Tag ${TAG} already exists on remote. Skipping duplicate release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release ${TAG} already exists. Skipping duplicate release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Valid version bump detected: ${TAG} (versionCode ${NEW_CODE})."
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
+
   release:
     name: Build, Verify & Publish Release
+    needs: detect_version
+    if: needs.detect_version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout Exact Commit
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Set up JDK 21
@@ -60,7 +159,6 @@ jobs:
             echo "Production release aborted. Configure all four signing secrets in GitHub repository settings."
             exit 1
           fi
-          echo "All required production signing secrets are present."
 
       - name: Run Unit Tests
         run: |
@@ -92,8 +190,6 @@ jobs:
             exit 1
           fi
 
-          echo "Production keystore decoded into temporary storage ($KEYSTORE_SIZE bytes)."
-
       - name: Build ARM64 FOSS Release APK
         env:
           RELEASE_KEYSTORE_PATH: ${{ runner.temp }}/keystore/neko-release.keystore
@@ -121,26 +217,17 @@ jobs:
           for apk in \
             app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk \
             app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk; do
-            if [ ! -f "$apk" ]; then
-              echo "ERROR: Expected APK not found at $apk"
+            if [ ! -s "$apk" ]; then
+              echo "ERROR: Expected APK not found or empty at $apk"
               exit 1
             fi
-            echo "Verifying signature on $apk..."
             VERIFY_OUT=$("$APKSIGNER" verify --verbose --print-certs "$apk" 2>&1)
-            echo "$VERIFY_OUT"
-
             CERT_FINGERPRINT=$(printf '%s\n' "$VERIFY_OUT" | sed -n -E 's/.*(Signer #1|V[0-9]+ Signer:) certificate SHA-256 digest:[[:space:]]*//Ip' | head -n 1 | tr -d ' :\r\n' | tr '[:upper:]' '[:lower:]')
-            if [ -z "$CERT_FINGERPRINT" ]; then
-              echo "ERROR: Could not extract SHA-256 certificate fingerprint from apksigner output!"
+            if [ -z "$CERT_FINGERPRINT" ] || [ "$CERT_FINGERPRINT" != "$EXPECTED_FINGERPRINT" ]; then
+              echo "ERROR: Signature verification failed on $apk!"
               exit 1
             fi
-            if [ "$CERT_FINGERPRINT" != "$EXPECTED_FINGERPRINT" ]; then
-              echo "ERROR: Signature fingerprint mismatch on $apk!"
-              echo "Expected: $EXPECTED_FINGERPRINT"
-              echo "Found:    $CERT_FINGERPRINT"
-              exit 1
-            fi
-            echo "Verified permanent NekoMusic production key on $apk ($CERT_FINGERPRINT)"
+            echo "Verified permanent NekoMusic production key on $apk"
           done
 
       - name: Clean Up Temporary Signing Files
@@ -149,42 +236,46 @@ jobs:
           set -euo pipefail
           if [ -d "$RUNNER_TEMP/keystore" ]; then
             rm -rf "$RUNNER_TEMP/keystore"
-            echo "Cleaned up temporary keystore directory."
           fi
 
       - name: Prepare Release Assets and Notes
-        id: prepare_release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          TAG="v${{ needs.detect_version.outputs.version_name }}"
           mkdir -p dist
 
           cp app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk "dist/nekomusic-${TAG}-arm64.apk"
           cp app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk "dist/nekomusic-${TAG}-universal.apk"
 
-          MANUAL_MIGRATION="false"
-          if [ -f ".github/release-notes/release.config" ]; then
-            # shellcheck disable=SC1091
-            source ".github/release-notes/release.config"
-          fi
+          {
+            echo "## Neko Music ${TAG}"
+            echo ""
+            gh api "repos/${{ github.repository }}/releases/generate-notes" \
+              -f tag_name="$TAG" \
+              -f target_commitish="${{ github.sha }}" \
+              --jq '.body' || true
+            echo ""
+            echo "### Downloads"
+            echo "- \`nekomusic-${TAG}-arm64.apk\` — Recommended for most modern Android devices (\`arm64-v8a\`)."
+            echo "- \`nekomusic-${TAG}-universal.apk\` — Universal APK for all supported architectures."
+          } > dist/release-notes.md
 
-          if [ "${MANUAL_MIGRATION:-false}" = "true" ]; then
-            TEMPLATE=".github/release-notes/migration-template.md"
-          else
-            TEMPLATE=".github/release-notes/standard-template.md"
+          if [ ! -s dist/release-notes.md ]; then
+            echo "ERROR: Generated release notes are empty."
+            exit 1
           fi
-
-          sed "s/{{TAG}}/${TAG}/g" "$TEMPLATE" > dist/release-notes.md
-          echo "Using release notes template: $TEMPLATE"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
+          TAG="v${{ needs.detect_version.outputs.version_name }}"
           gh release create "$TAG" \
             "dist/nekomusic-${TAG}-arm64.apk" \
             "dist/nekomusic-${TAG}-universal.apk" \
+            --target "${{ github.sha }}" \
             --title "Neko Music ${TAG}" \
             --notes-file dist/release-notes.md

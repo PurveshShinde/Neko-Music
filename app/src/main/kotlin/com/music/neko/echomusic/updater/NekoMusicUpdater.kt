@@ -1201,19 +1201,16 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
     }
   }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WhatsNewDialog(
   version: String,
   info: WhatsNewInfo,
   onDismiss: () -> Unit,
 ) {
-  DefaultDialog(
-    onDismiss = onDismiss,
-    title = { Text(stringResource(R.string.whats_new_title, version)) },
-    buttons = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.ok)) } }
-  ) {
-    val (effectiveDescription, effectiveSections) =
-      remember(info) {
+  val categorized =
+    remember(version, info) {
+      val (effectiveDescription, effectiveSections) =
         if (info.changelog.isNotEmpty()) {
           Pair(info.description?.takeIf { it.isNotBlank() }, info.changelog)
         } else if (!info.description.isNullOrBlank()) {
@@ -1221,49 +1218,265 @@ fun WhatsNewDialog(
         } else {
           Pair(null, emptyList())
         }
-      }
+      buildCategorizedReleaseNotes(
+        version = version,
+        description = effectiveDescription,
+        sections = effectiveSections,
+        releaseUrl = info.releaseUrl,
+      )
+    }
+  val postSections = remember(categorized) { categorized.toPostUpdateSections() }
+  val displayVersion =
+    remember(version) {
+      val clean = version.trim()
+      if (clean.startsWith("v", ignoreCase = true)) clean else "v$clean"
+    }
 
-    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-      effectiveDescription?.let { description ->
-        item {
-          Text(
-            text = parseSimpleMarkdown(description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-          )
-        }
-      }
-      effectiveSections
-        .filterNot { it.title.equals("Downloads", ignoreCase = true) }
-        .forEach { section ->
-          if (section.title.isNotBlank()) {
-            item {
+  androidx.compose.material3.BasicAlertDialog(
+    onDismissRequest = onDismiss,
+    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(max = 680.dp),
+      shape = racra.compose.smooth_corner_rect_library.AbsoluteSmoothCornerShape(28.dp, 60),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      tonalElevation = 8.dp,
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = "What's new in $displayVersion",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+
+        LazyColumn(
+          modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          categorized.introduction?.let { intro ->
+            item(key = "whats_new_intro") {
+              Text(
+                text = parseSimpleMarkdown(intro, MaterialTheme.colorScheme.primary),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 4.dp),
+              )
+            }
+          }
+
+          postSections.forEach { section ->
+            item(key = "whats_new_header_${section.title}") {
               Text(
                 text = section.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
               )
             }
-          }
-          itemsIndexed(section.items) { index, changelogItem ->
-            val shape =
-              when {
-                section.items.size == 1 -> detachedItemShape()
-                index == 0 -> leadingItemShape()
-                index == section.items.size - 1 -> endItemShape()
-                else -> middleItemShape()
-              }
-            ChangelogItem(text = changelogItem, shape = shape)
-            if (index != section.items.size - 1) {
-              Spacer(modifier = Modifier.height(2.dp))
+            itemsIndexed(
+              items = section.items,
+              key = { idx, _ -> "whats_new_${section.title}_$idx" },
+            ) { index, changelogItem ->
+              val shape =
+                when {
+                  section.items.size == 1 -> detachedItemShape()
+                  index == 0 -> leadingItemShape()
+                  index == section.items.size - 1 -> endItemShape()
+                  else -> middleItemShape()
+                }
+              ChangelogItem(text = changelogItem, shape = shape)
             }
           }
+
+          if (categorized.contributors.isNotEmpty()) {
+            item(key = "whats_new_contributors_header") {
+              Text(
+                text = "Contributors",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+              )
+            }
+            item(key = "whats_new_contributors_list") {
+              ContributorsSection(contributors = categorized.contributors)
+            }
+          }
+
+          item(key = "whats_new_maintainer_header") {
+            Text(
+              text = "Maintainer",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+            )
+          }
+          item(key = "whats_new_maintainer_info") {
+            MaintainerSection()
+          }
         }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.End,
+        ) {
+          androidx.compose.material3.Button(
+            onClick = onDismiss,
+            shape = racra.compose.smooth_corner_rect_library.AbsoluteSmoothCornerShape(16.dp, 60),
+          ) {
+            Text(stringResource(android.R.string.ok))
+          }
+        }
+      }
     }
   }
 }
+
+@Composable
+fun MaintainerSection(modifier: Modifier = Modifier) {
+  val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+  val annotated =
+    buildAnnotatedString {
+      append("Maintained by ")
+      withStyle(
+        SpanStyle(
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.Bold,
+        )
+      ) {
+        append("@${neko.music.app.config.NekoUpdateConfig.GITHUB_OWNER}")
+      }
+    }
+  Row(
+    modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = "•",
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.primary,
+      fontWeight = FontWeight.Bold,
+    )
+    @Suppress("DEPRECATION")
+    ClickableText(
+      text = annotated,
+      style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+      modifier = Modifier.weight(1f),
+      onClick = {
+        uriHandler.openUri(neko.music.app.config.NekoUpdateConfig.DEVELOPER_GITHUB_PROFILE_URL)
+      },
+    )
+  }
+}
+
+@Composable
+fun ContributorsSection(
+  contributors: List<ReleaseContributor>,
+  modifier: Modifier = Modifier,
+) {
+  val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+  Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    contributors.forEach { contributor ->
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "•",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.Bold,
+        )
+        val annotated =
+          buildAnnotatedString {
+            withStyle(
+              SpanStyle(
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+              )
+            ) {
+              append("@${contributor.username}: ")
+            }
+            append(contributor.description)
+          }
+        @Suppress("DEPRECATION")
+        ClickableText(
+          text = annotated,
+          style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+          modifier = Modifier.weight(1f),
+          onClick = { uriHandler.openUri(contributor.profileUrl) },
+        )
+      }
+    }
+  }
+}
+
+suspend fun fetchReleaseHistory(): List<CategorizedReleaseNotes> =
+  withContext(Dispatchers.IO) {
+    val byVersion = linkedMapOf<String, CategorizedReleaseNotes>()
+
+    // 1. Fetch historical CHANGELOG.md from main so older releases remain accessible
+    try {
+      val markdown =
+        openTimedStream(neko.music.app.config.NekoUpdateConfig.changelogMarkdownUrl("main"))
+          .bufferedReader()
+          .use { it.readText() }
+      parseAllChangelogVersions(markdown).forEach { entry ->
+        byVersion[entry.version.removePrefix("v").removePrefix("b").trim()] = entry
+      }
+    } catch (_: Exception) {}
+
+    // 2. Merge GitHub Releases API metadata (author/date/releaseUrl + non-generic body)
+    if (neko.music.app.config.NekoUpdateConfig.isConfigured) {
+      try {
+        val releasesJson =
+          openTimedStream(neko.music.app.config.NekoUpdateConfig.ALL_RELEASES_API_URL)
+            .bufferedReader()
+            .use { it.readText() }
+        val releases = JSONArray(releasesJson)
+        for (i in 0 until releases.length()) {
+          val rel = releases.getJSONObject(i)
+          if (rel.optBoolean("draft", false)) continue
+          val tag = rel.optString("tag_name", "").trim()
+          val cleanVer = tag.removePrefix("v").removePrefix("b").trim()
+          if (cleanVer.isBlank()) continue
+          val releaseUrl =
+            rel.optString("html_url").takeIf { it.isNotBlank() }
+              ?: neko.music.app.config.NekoUpdateConfig.releasePageUrl(tag)
+          val publishedAt = rel.optString("published_at", "").let {
+            if (it.isNotBlank()) formatGitHubDate(it) else ""
+          }
+          val body = rel.optString("body", "")
+          val existing = byVersion[cleanVer]
+          if (existing != null) {
+            byVersion[cleanVer] =
+              existing.copy(
+                releaseUrl = releaseUrl,
+                publishedAt = publishedAt.ifBlank { existing.publishedAt },
+              )
+          } else if (!isGenericReleaseBody(body)) {
+            val (desc, secs) = parseMarkdownToSections(body)
+            byVersion[cleanVer] =
+              buildCategorizedReleaseNotes(
+                version = cleanVer,
+                description = desc ?: body.takeIf { secs.isEmpty() },
+                sections = secs,
+                releaseUrl = releaseUrl,
+                publishedAt = publishedAt,
+              )
+          }
+        }
+      } catch (_: Exception) {}
+    }
+
+    byVersion.values.toList()
+  }
 
 private fun isGenericReleaseBody(body: String): Boolean {
   val trimmed = body.trim()

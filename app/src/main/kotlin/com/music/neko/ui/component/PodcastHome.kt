@@ -66,7 +66,12 @@ fun LazyListScope.podcastHome(
   listeningSummaryText: String? = null,
   ytGridItem: (@Composable (YTItem) -> Unit)? = null,
 ) {
-  if (onOpenCustomize != null || !listeningSummaryText.isNullOrBlank()) {
+  val hasMadeForYouSection =
+    PodcastPersonalizationStore.SECTION_MADE_FOR_YOU !in hiddenSections &&
+      madeForYou.isNotEmpty() &&
+      ytGridItem != null
+
+  if (!listeningSummaryText.isNullOrBlank() || (onOpenCustomize != null && !hasMadeForYouSection)) {
     item(key = "podcast_home_customize_header") {
       Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -82,7 +87,7 @@ fun LazyListScope.podcastHome(
         } else {
           Spacer(Modifier)
         }
-        if (onOpenCustomize != null) {
+        if (onOpenCustomize != null && !hasMadeForYouSection) {
           IconButton(onClick = onOpenCustomize) {
             Icon(
               painter = painterResource(R.drawable.tune),
@@ -106,7 +111,27 @@ fun LazyListScope.podcastHome(
         PodcastPersonalizationStore.SECTION_MADE_FOR_YOU -> {
           if (madeForYou.isNotEmpty() && ytGridItem != null) {
             item(key = "podcast_home_made_for_you_title") {
-              NavigationTitle(title = "Made for You")
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                NavigationTitle(
+                  title = "Made for You",
+                  modifier = Modifier.weight(1f),
+                )
+                if (onOpenCustomize != null) {
+                  IconButton(
+                    onClick = onOpenCustomize,
+                    modifier = Modifier.padding(end = 8.dp),
+                  ) {
+                    Icon(
+                      painter = painterResource(R.drawable.tune),
+                      contentDescription = "Customize podcast feed",
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+              }
             }
             item(key = "podcast_home_made_for_you") {
               LazyRow(
@@ -177,6 +202,7 @@ fun LazyListScope.podcastHome(
               YouTubeListItem(
                 item = episode,
                 isSwipeable = false,
+                thumbnailSize = 58.dp,
                 shape = listItemShape(index = index, count = newEpisodes.size),
                 modifier =
                   Modifier.clickable {
@@ -207,7 +233,7 @@ fun LazyListScope.podcastHome(
                 items(followed, key = { it.id }) { show ->
                   val browseId = show.playlist.browseId ?: return@items
                   Column(
-                    Modifier.width(120.dp).clickable {
+                    Modifier.width(140.dp).clickable {
                       navController.navigate("online_playlist/$browseId")
                     }
                   ) {

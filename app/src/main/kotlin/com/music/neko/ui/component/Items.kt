@@ -1074,6 +1074,7 @@ fun YouTubeListItem(
   },
   shape: Shape = RectangleShape,
   drawHighlight: Boolean = true,
+  thumbnailSize: Dp = ListThumbnailSize,
 ) {
   val swipeEnabled by rememberPreference(SwipeToSongKey, defaultValue = true)
   val episodeState = if (item is SongItem) rememberEpisodeState(item) else null
@@ -1094,7 +1095,7 @@ fun YouTubeListItem(
       is PlaylistItem -> joinByBullet(item.author?.name, item.songCountText)
     }
   val thumbnailContent: @Composable () -> Unit = {
-    Box(Modifier.size(ListThumbnailSize).clip(RoundedCornerShape(ThumbnailCornerRadius))) {
+    Box(Modifier.size(thumbnailSize).clip(RoundedCornerShape(ThumbnailCornerRadius))) {
       ItemThumbnail(
         thumbnailUrl = item.thumbnail,
         albumIndex = albumIndex,
@@ -1102,7 +1103,7 @@ fun YouTubeListItem(
         isActive = isActive,
         isPlaying = isPlaying,
         shape = RoundedCornerShape(ThumbnailCornerRadius),
-        modifier = Modifier.size(ListThumbnailSize)
+        modifier = Modifier.size(thumbnailSize)
       )
       episodeState?.let { EpisodePlayedOverlay(it) }
     }

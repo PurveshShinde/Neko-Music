@@ -290,79 +290,13 @@ fun PodcastsScreen(
           )
         }
 
-        if (isSongsOnlySection) {
-          item(key = "podcast_section_list_$sectionIndex") {
-            val rowCount = min(4, sectionSongs.size).coerceAtLeast(1)
-            LazyHorizontalGrid(
-              state = rememberLazyGridState(),
-              rows = GridCells.Fixed(rowCount),
-              contentPadding =
-                WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
-              modifier = Modifier.fillMaxWidth().height(ListItemHeight * rowCount).animateItem(),
-            ) {
-              itemsIndexed(
-                items = sectionSongs.distinctBy { it.id },
-                key = { _, it -> it.id },
-              ) { index, song ->
-                YouTubeListItem(
-                  item = song,
-                  isActive = song.id == mediaMetadata?.id,
-                  isPlaying = isPlaying,
-                  isSwipeable = false,
-                  shape = listItemShape(index = index % rowCount, count = rowCount),
-                  trailingContent = {
-                    IconButton(
-                      onClick = {
-                        menuState.show {
-                          YouTubeSongMenu(
-                            song = song,
-                            navController = navController,
-                            onDismiss = menuState::dismiss,
-                          )
-                        }
-                      }
-                    ) {
-                      Icon(
-                        painter = painterResource(R.drawable.more_vert),
-                        contentDescription = null,
-                      )
-                    }
-                  },
-                  modifier =
-                    Modifier.width(320.dp)
-                      .combinedClickable(
-                        onClick = {
-                          playerConnection.playQueue(
-                            YouTubeQueue(
-                              song.endpoint ?: WatchEndpoint(videoId = song.id),
-                              song.toMediaMetadata(),
-                            )
-                          )
-                        },
-                        onLongClick = {
-                          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                          menuState.show {
-                            YouTubeSongMenu(
-                              song = song,
-                              navController = navController,
-                              onDismiss = menuState::dismiss,
-                            )
-                          }
-                        },
-                      ),
-                )
-              }
-            }
-          }
-        } else {
-          item(key = "podcast_section_row_$sectionIndex") {
-            LazyRow(
-              contentPadding =
-                WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
-              modifier = Modifier.animateItem(),
-            ) {
-              items(rawItems.distinctBy { it.id }, key = { it.id }) { item -> ytGridItem(item) }
-            }
+        item(key = "podcast_section_row_$sectionIndex") {
+          LazyRow(
+            contentPadding =
+              WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
+            modifier = Modifier.animateItem(),
+          ) {
+            items(rawItems.distinctBy { it.id }, key = { it.id }) { item -> ytGridItem(item) }
           }
         }
       }

@@ -23,8 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.io.File
 import neko.music.app.echomusic.updater.ChangelogSection
+import neko.music.app.echomusic.updater.ContributorsSection
+import neko.music.app.echomusic.updater.MaintainerSection
 import neko.music.app.echomusic.updater.MobileReleaseDownloadsSection
 import neko.music.app.echomusic.updater.ReleaseDownloadAsset
+import neko.music.app.echomusic.updater.buildCategorizedReleaseNotes
 import neko.music.app.echomusic.updater.downloadmanager.CustomDownloadManager
 import neko.music.app.echomusic.updater.installDownloadedApk
 import neko.music.app.echomusic.updater.isApkValid
@@ -110,14 +113,17 @@ fun UpdateAvailableDialog(
     }
   }
 
-  BasicAlertDialog(onDismissRequest = {
-    if (downloadState == UpdateDownloadState.Downloading) {
-      downloadManager.cancelDownload()
-    }
-    onDismiss()
-  }) {
+  BasicAlertDialog(
+    onDismissRequest = {
+      if (downloadState == UpdateDownloadState.Downloading) {
+        downloadManager.cancelDownload()
+      }
+      onDismiss()
+    },
+    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+  ) {
     Surface(
-      modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
+      modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(max = 680.dp),
       shape = cardShape,
       color = MaterialTheme.colorScheme.surfaceContainerHigh,
       tonalElevation = 8.dp,
@@ -178,15 +184,38 @@ fun UpdateAvailableDialog(
               }
             }
 
+            val displayVersion =
+              remember(version) {
+                val clean = version.trim()
+                if (clean.startsWith("v", ignoreCase = true)) clean else "v$clean"
+              }
             Text(
-              text = "Version $version is available",
+              text = "Version $displayVersion is available",
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
             )
           }
         }
 
-        if (changelog.isNotEmpty() || !description.isNullOrEmpty()) {
+        val categorized =
+          remember(version, changelog, description) {
+            val (effectiveDescription, effectiveSections) =
+              if (changelog.isNotEmpty()) {
+                Pair(description?.takeIf { it.isNotBlank() }, changelog)
+              } else if (!description.isNullOrBlank()) {
+                parseMarkdownToSections(description)
+              } else {
+                Pair(null, emptyList())
+              }
+            buildCategorizedReleaseNotes(
+              version = version,
+              description = effectiveDescription,
+              sections = effectiveSections,
+            )
+          }
+        val preUpdateSections = remember(categorized) { categorized.toPreUpdateSections() }
+
+        if (categorized.hasContent()) {
           Surface(
             modifier = Modifier.weight(1f, fill = false),
             shape = blockShape,
@@ -204,60 +233,62 @@ fun UpdateAvailableDialog(
                 color = MaterialTheme.colorScheme.primary,
               )
 
-              val (effectiveDescription, effectiveSections) =
-                remember(changelog, description) {
-                  if (changelog.isNotEmpty()) {
-                    Pair(description?.takeIf { it.isNotBlank() }, changelog)
-                  } else if (!description.isNullOrBlank()) {
-                    parseMarkdownToSections(description)
-                  } else {
-                    Pair(null, emptyList())
-                  }
-                }
-
-              if (!effectiveDescription.isNullOrBlank()) {
+              categorized.introduction?.let { intro ->
                 Text(
-                  text =
-                    parseSimpleMarkdown(effectiveDescription, MaterialTheme.colorScheme.primary),
+                  text = parseSimpleMarkdown(intro, MaterialTheme.colorScheme.primary),
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(bottom = 4.dp),
                 )
               }
 
-              if (effectiveSections.isNotEmpty()) {
-                effectiveSections
-                  .filterNot { downloadAssets.isNotEmpty() && it.title.equals("Downloads", ignoreCase = true) }
-                  .forEach { section ->
-                  if (section.title.isNotBlank()) {
+              preUpdateSections.forEach { section ->
+                Text(
+                  text = section.title,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(top = 6.dp),
+                )
+                section.items.forEach { item ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
                     Text(
-                      text = section.title,
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Bold,
+                      text = "•",
+                      style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.padding(top = 6.dp),
+                      fontWeight = FontWeight.Bold,
                     )
-                  }
-                  section.items.forEach { item ->
-                    Row(
-                      modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                      horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                      Text(
-                        text = "•",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                      )
-                      Text(
-                        text = parseSimpleMarkdown(item.trim(), MaterialTheme.colorScheme.primary),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                      )
-                    }
+                    Text(
+                      text = parseSimpleMarkdown(item.trim(), MaterialTheme.colorScheme.primary),
+                      style = MaterialTheme.typography.bodyMedium,
+                      modifier = Modifier.weight(1f),
+                    )
                   }
                 }
               }
+
+              if (categorized.contributors.isNotEmpty()) {
+                Text(
+                  text = "Contributors",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(top = 6.dp),
+                )
+                ContributorsSection(contributors = categorized.contributors)
+              }
+
+              Text(
+                text = "Maintainer",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp),
+              )
+              MaintainerSection()
             }
           }
         }
@@ -377,7 +408,7 @@ fun UpdateAvailableDialog(
                 },
                 shape = actionShape,
               ) {
-                Text(text = "Download Update")
+                Text(text = "Update")
               }
             }
 

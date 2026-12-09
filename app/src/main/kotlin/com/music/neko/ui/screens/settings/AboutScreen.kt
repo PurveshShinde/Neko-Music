@@ -59,6 +59,10 @@ fun AboutScreen(
 ) {
   val uriHandler = LocalUriHandler.current
   val context = LocalContext.current
+  var showReleaseHistoryDialog by remember { mutableStateOf(false) }
+  var selectedHistoryRelease by remember {
+    mutableStateOf<neko.music.app.echomusic.updater.CategorizedReleaseNotes?>(null)
+  }
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
@@ -153,6 +157,12 @@ fun AboutScreen(
                 title = { Text("Star Neko Music") },
                 description = { Text("Support the development of Neko Music by starring the repository.") },
                 onClick = { uriHandler.openUri(neko.music.app.config.NekoUpdateConfig.REPOSITORY_URL) }
+              ),
+              Material3SettingsItem(
+                icon = painterResource(R.drawable.history),
+                title = { Text("Release History") },
+                description = { Text("Browse previous versions, changelogs, and contributors") },
+                onClick = { showReleaseHistoryDialog = true }
               )
             )
         )
@@ -192,6 +202,127 @@ fun AboutScreen(
 
     }
   }
+
+  if (showReleaseHistoryDialog) {
+    ReleaseHistoryDialog(
+      onDismiss = { showReleaseHistoryDialog = false },
+      onSelectRelease = { selected ->
+        selectedHistoryRelease = selected
+      },
+    )
+  }
+
+  selectedHistoryRelease?.let { release ->
+    neko.music.app.echomusic.updater.WhatsNewDialog(
+      version = release.version,
+      info =
+        neko.music.app.echomusic.updater.WhatsNewInfo(
+          changelog = release.toPostUpdateSections() +
+            release.contributors.takeIf { it.isNotEmpty() }?.let { contribs ->
+              listOf(
+                neko.music.app.echomusic.updater.ChangelogSection(
+                  title = "Contributors",
+                  items = contribs.map { "@${it.username}: ${it.description}" },
+                )
+              )
+            }.orEmpty(),
+          description = release.introduction,
+          releaseUrl = release.releaseUrl,
+        ),
+      onDismiss = { selectedHistoryRelease = null },
+    )
+  }
+}
+
+@Composable
+private fun ReleaseHistoryDialog(
+  onDismiss: () -> Unit,
+  onSelectRelease: (neko.music.app.echomusic.updater.CategorizedReleaseNotes) -> Unit,
+) {
+  var isLoading by remember { mutableStateOf(true) }
+  var releases by remember {
+    mutableStateOf<List<neko.music.app.echomusic.updater.CategorizedReleaseNotes>>(emptyList())
+  }
+
+  LaunchedEffect(Unit) {
+    isLoading = true
+    releases = neko.music.app.echomusic.updater.fetchReleaseHistory()
+    isLoading = false
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Release History", fontWeight = FontWeight.Bold) },
+    text = {
+      Box(modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 420.dp)) {
+        when {
+          isLoading -> {
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+          }
+          releases.isEmpty() -> {
+            Text(
+              text = "Release history is currently unavailable.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.align(Alignment.Center),
+            )
+          }
+          else -> {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(releases.size) { idx ->
+                val release = releases[idx]
+                Surface(
+                  onClick = { onSelectRelease(release) },
+                  shape = RoundedCornerShape(14.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainer,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text(
+                        text = "v${release.version.removePrefix("v")}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                      )
+                      if (release.publishedAt.isNotBlank()) {
+                        Text(
+                          text = release.publishedAt,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                    release.introduction?.let { intro ->
+                      Text(
+                        text = intro,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(android.R.string.ok))
+      }
+    },
+  )
 }
 
 @Composable
