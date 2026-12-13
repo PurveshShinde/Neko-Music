@@ -891,3 +891,9 @@ enum class RecommendationSource {
 }
 
 val RecommendationSourceKey = stringPreferencesKey("recommendation_source")
+
+val AutoBackupEnabledKey = booleanPreferencesKey("auto_backup_enabled")
+val AutoBackupFrequencyHoursKey = intPreferencesKey("auto_backup_frequency_hours")
+val AutoBackupDirectoryUriKey = stringPreferencesKey("auto_backup_directory_uri")
+val LastAutoBackupTimestampKey = longPreferencesKey("last_auto_backup_timestamp")
+val LastAutoBackupErrorKey = stringPreferencesKey("last_auto_backup_error")

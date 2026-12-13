@@ -40,10 +40,12 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.annotation.ExperimentalCoilApi
 import coil3.imageLoader
+import androidx.documentfile.provider.DocumentFile
 import neko.music.app.LocalDatabase
 import neko.music.app.LocalPlayerAwareWindowInsets
 import neko.music.app.LocalPlayerConnection
 import neko.music.app.R
+import neko.music.app.constants.AutoBackupDirectoryUriKey
 import neko.music.app.constants.ExportDirectoryUriKey
 import neko.music.app.constants.ExportingSongIdsKey
 import neko.music.app.constants.MaxImageCacheSizeKey
@@ -56,6 +58,7 @@ import neko.music.app.ui.component.Material3SettingsGroup
 import neko.music.app.ui.component.Material3SettingsItem
 import neko.music.app.ui.utils.backToMain
 import neko.music.app.ui.utils.formatFileSize
+import neko.music.app.utils.BackupCoordinator
 import neko.music.app.utils.launchSafely
 import neko.music.app.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +97,7 @@ fun StorageSettings(
       key = ExportDirectoryUriKey,
       defaultValue = "",
     )
+  var autoBackupDirectoryUri by rememberPreference(AutoBackupDirectoryUriKey, "")
   val exportingSongIds by rememberPreference(ExportingSongIdsKey, "")
   val exportDirectoryLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -109,6 +113,10 @@ fun StorageSettings(
           return@rememberLauncherForActivityResult
         }
         onExportDirectoryUriChange(uri.toString())
+        autoBackupDirectoryUri = uri.toString()
+        coroutineScope.launch(Dispatchers.IO) {
+          runCatching { BackupCoordinator.ensureStorageSubfolders(context, uri) }
+        }
       }
     }
 
@@ -330,15 +338,21 @@ fun StorageSettings(
           Material3SettingsItem(
             isHighlighted = (highlightKey == stringResource(R.string.export_directory)),
             icon = painterResource(R.drawable.folder_managed),
-            title = { Text(stringResource(R.string.export_directory)) },
+            title = { Text("Storage Folder") },
             description = {
+              val activeUri = exportDirectoryUri.ifBlank { autoBackupDirectoryUri }
+              val folderDisplay =
+                if (activeUri.isBlank()) {
+                  "Not set — tap to grant storage access"
+                } else {
+                  runCatching {
+                      DocumentFile.fromTreeUri(context, android.net.Uri.parse(activeUri))?.name
+                    }
+                    .getOrNull() ?: activeUri
+                }
               Text(
                 text =
-                  if (exportDirectoryUri.isBlank()) {
-                    stringResource(R.string.not_set)
-                  } else {
-                    exportDirectoryUri
-                  }
+                  "$folderDisplay\nUsed for music downloads (download/) and automatic backups (autobackup/)"
               )
             },
             onClick = { launchExportPicker() }

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.7] - 2026-12-13
+
+Introduces Automatic Backups (Beta) referenced from Mihon's backup system, critical liked-songs synchronization protection, and updated documentation.
+
+### Added
+- **Automatic Backups (Beta):** Added scheduled automatic `.backup` generation referenced from Mihon's backup system, featuring 12-hour, 24-hour, and 7-day WorkManager intervals, rolling 4-file retention, archive validation before replacing/pruning, Storage Access Framework folder selection (automatically creating `autobackup` and `download` subfolders), and a **Back up now** action. *Note: Auto Backup is currently a Beta release — if any issue happens, please contact the developer.*
+
+### Fixed
+- **Liked Songs & Playlist Sync Protection:** Fixed an issue where empty or failed remote liked-song responses could wipe local likes; added conditional `LastFullSyncKey` updates, library-sync protection so `liked` status is never cleared, deterministic `(likedDate, rowId)` liked-song ordering, and `(position, id)` playlist sorting.
+
+### Changed
+- **Version Bump:** Bumped version to `0.3.7` (`versionCode = 10`).
+- **README & Screenshots:** Updated Home, Search, and Library screenshots, consolidated the Download & Installation section, added Podcasts/Music Flow/AI Playlist/Jellyfin & Navidrome coverage, and removed legacy song-recognition references.
+
+---
+
 ## [0.2.7] - 2026-12-06
 
 Major personalization update introducing tailored Home and Podcast recommendations alongside key bug fixes.

@@ -32,8 +32,8 @@ android {
     applicationId = "neko.music.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 9
-    versionName = "0.2.7"
+    versionCode = 10
+    versionName = "0.3.7"
 
     resourceConfigurations += listOf("en", "hi", "ja")
 
@@ -411,4 +411,5 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation("androidx.work:work-testing:${libs.versions.work.get()}")
 }

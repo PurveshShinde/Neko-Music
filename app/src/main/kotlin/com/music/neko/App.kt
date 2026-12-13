@@ -28,6 +28,7 @@ import neko.music.app.di.ApplicationScope
 import neko.music.app.extensions.toEnum
 import neko.music.app.extensions.toInetSocketAddress
 import neko.music.app.utils.AppContextHolder
+import neko.music.app.utils.AutoBackupScheduler
 import neko.music.app.utils.NewEpisodesWorker
 import neko.music.app.utils.CrashHandler
 import neko.music.app.utils.LocalAlbumArtFetcher
@@ -116,6 +117,7 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
 
     AppContextHolder.initialize(this)
     NewEpisodesWorker.schedule(this)
+    applicationScope.launch(Dispatchers.IO) { AutoBackupScheduler.syncFromPreferences(this@App) }
     neko.music.app.utils.cipher.CipherDeobfuscator.initialize(this)
     neko.music.app.utils.YTPlayerUtils.initialize()
 

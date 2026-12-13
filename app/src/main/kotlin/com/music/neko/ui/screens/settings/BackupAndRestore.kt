@@ -1,23 +1,38 @@
 package neko.music.app.ui.screens.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.documentfile.provider.DocumentFile
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +52,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import neko.music.app.LocalPlayerAwareWindowInsets
 import neko.music.app.R
+import neko.music.app.constants.AutoBackupDirectoryUriKey
+import neko.music.app.constants.AutoBackupEnabledKey
+import neko.music.app.constants.AutoBackupFrequencyHoursKey
+import neko.music.app.constants.ExportDirectoryUriKey
+import neko.music.app.constants.LastAutoBackupErrorKey
+import neko.music.app.constants.LastAutoBackupTimestampKey
 import neko.music.app.db.entities.Song
 import neko.music.app.ui.component.IconButton
 import neko.music.app.ui.component.Material3SettingsGroup
@@ -46,11 +67,18 @@ import neko.music.app.ui.menu.CsvColumnMappingDialog
 import neko.music.app.ui.menu.CsvImportProgressDialog
 import neko.music.app.ui.menu.LoadingScreen
 import neko.music.app.ui.utils.backToMain
+import neko.music.app.utils.AutoBackupFrequency
+import neko.music.app.utils.AutoBackupResult
+import neko.music.app.utils.AutoBackupScheduler
+import neko.music.app.utils.BackupCoordinator
 import neko.music.app.utils.launchSafely
+import neko.music.app.utils.rememberPreference
 import neko.music.app.viewmodels.BackupRestoreViewModel
 import neko.music.app.viewmodels.ConvertedSongLog
 import neko.music.app.viewmodels.CsvImportState
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,6 +114,42 @@ fun BackupAndRestore(
 
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
+
+  var autoBackupEnabled by rememberPreference(AutoBackupEnabledKey, false)
+  var autoBackupFrequencyHours by
+    rememberPreference(AutoBackupFrequencyHoursKey, AutoBackupFrequency.EVERY_24_HOURS.hours)
+  var autoBackupDirectoryUri by rememberPreference(AutoBackupDirectoryUriKey, "")
+  var exportDirectoryUri by rememberPreference(ExportDirectoryUriKey, "")
+  val lastAutoBackupTimestamp by rememberPreference(LastAutoBackupTimestampKey, 0L)
+  val lastAutoBackupError by rememberPreference(LastAutoBackupErrorKey, "")
+
+  var showFrequencyDialog by rememberSaveable { mutableStateOf(false) }
+  var isRunningAutoBackupNow by rememberSaveable { mutableStateOf(false) }
+  var nextScheduledBackupMillis by remember { mutableStateOf<Long?>(null) }
+
+  LaunchedEffect(autoBackupEnabled, autoBackupFrequencyHours, lastAutoBackupTimestamp) {
+    nextScheduledBackupMillis =
+      if (autoBackupEnabled) AutoBackupScheduler.getNextScheduledTimeMillis(context) else null
+  }
+
+  val autoBackupDirLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri != null) {
+        runCatching {
+          context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+          )
+          autoBackupDirectoryUri = uri.toString()
+          exportDirectoryUri = uri.toString()
+          coroutineScope.launch(Dispatchers.IO) {
+            runCatching { BackupCoordinator.ensureStorageSubfolders(context, uri) }
+          }
+        }.onFailure {
+          Toast.makeText(context, "Unable to persist folder permission", Toast.LENGTH_SHORT).show()
+        }
+      }
+    }
 
   val backupLauncher =
     rememberLauncherForActivityResult(
@@ -178,6 +242,161 @@ fun BackupAndRestore(
                   description = { Text(stringResource(R.string.spotify_import_desc)) },
                   icon = painterResource(R.drawable.ic_spotify),
                   onClick = { navController.navigate("settings/spotify_import") }
+                )
+              )
+          )
+
+          Spacer(modifier = Modifier.height(16.dp))
+
+          val currentFrequency = AutoBackupFrequency.fromHours(autoBackupFrequencyHours)
+          val frequencyLabel =
+            when (currentFrequency) {
+              AutoBackupFrequency.EVERY_12_HOURS -> "Every 12 hours"
+              AutoBackupFrequency.EVERY_24_HOURS -> "Every 24 hours"
+              AutoBackupFrequency.EVERY_7_DAYS -> "Every 7 days"
+            }
+          val directoryLabel =
+            if (autoBackupDirectoryUri.isBlank()) {
+              "Default app backup folder (autobackup)"
+            } else {
+              runCatching {
+                  DocumentFile.fromTreeUri(context, Uri.parse(autoBackupDirectoryUri))?.name
+                }
+                .getOrNull() ?: autoBackupDirectoryUri
+            }
+          val timestampFormatter = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
+          val lastBackupText =
+            if (lastAutoBackupTimestamp > 0L) {
+              LocalDateTime.ofInstant(
+                  Instant.ofEpochMilli(lastAutoBackupTimestamp),
+                  ZoneId.systemDefault()
+                )
+                .format(timestampFormatter)
+            } else {
+              "Never"
+            }
+          val nextBackupText =
+            when {
+              !autoBackupEnabled -> "Disabled"
+              nextScheduledBackupMillis != null ->
+                LocalDateTime.ofInstant(
+                    Instant.ofEpochMilli(nextScheduledBackupMillis!!),
+                    ZoneId.systemDefault()
+                  )
+                  .format(timestampFormatter)
+              else -> "Scheduled ($frequencyLabel)"
+            }
+
+          Material3SettingsGroup(
+            title = "Automatic Backups",
+            items =
+              listOf(
+                Material3SettingsItem(
+                  title = { Text("Enable Automatic Backups") },
+                  icon = painterResource(R.drawable.backup),
+                  trailingContent = {
+                    Switch(
+                      checked = autoBackupEnabled,
+                      onCheckedChange = { checked ->
+                        autoBackupEnabled = checked
+                        if (checked) {
+                          AutoBackupScheduler.schedulePeriodic(context, autoBackupFrequencyHours)
+                        } else {
+                          AutoBackupScheduler.cancel(context)
+                        }
+                      }
+                    )
+                  },
+                  onClick = {
+                    val next = !autoBackupEnabled
+                    autoBackupEnabled = next
+                    if (next) {
+                      AutoBackupScheduler.schedulePeriodic(context, autoBackupFrequencyHours)
+                    } else {
+                      AutoBackupScheduler.cancel(context)
+                    }
+                  }
+                ),
+                Material3SettingsItem(
+                  title = { Text("Backup Frequency") },
+                  description = { Text(frequencyLabel) },
+                  icon = painterResource(R.drawable.sync),
+                  enabled = autoBackupEnabled,
+                  onClick = { showFrequencyDialog = true }
+                ),
+                Material3SettingsItem(
+                  title = { Text("Backup Directory") },
+                  description = { Text(directoryLabel) },
+                  icon = painterResource(R.drawable.folder_managed),
+                  onClick = { autoBackupDirLauncher.launchSafely(null, context) }
+                ),
+                Material3SettingsItem(
+                  title = { Text("Backup Status & Retention") },
+                  description = {
+                    val statusLines = buildString {
+                      append("Last backup: $lastBackupText\n")
+                      append("Next scheduled: $nextBackupText\n")
+                      append("Retention: Max 4 automatic backups (manual backups preserved)")
+                      if (lastAutoBackupError.isNotBlank()) {
+                        append("\nLast error: $lastAutoBackupError")
+                      }
+                      append(
+                        "\nNote: Backups use WorkManager and may run later due to Android battery optimization."
+                      )
+                    }
+                    Text(statusLines)
+                  },
+                  icon = painterResource(R.drawable.info)
+                ),
+                Material3SettingsItem(
+                  title = { Text("Back up now") },
+                  description = {
+                    Text(
+                      if (isRunningAutoBackupNow) "Creating and validating backup..."
+                      else "Create a timestamped automatic backup immediately"
+                    )
+                  },
+                  icon = painterResource(R.drawable.backup),
+                  enabled = !isRunningAutoBackupNow,
+                  trailingContent =
+                    if (isRunningAutoBackupNow) {
+                      {
+                        CircularProgressIndicator(
+                          modifier = Modifier.size(20.dp),
+                          strokeWidth = 2.dp
+                        )
+                      }
+                    } else {
+                      null
+                    },
+                  onClick = {
+                    coroutineScope.launch {
+                      isRunningAutoBackupNow = true
+                      when (val result = viewModel.runAutomaticBackupNow()) {
+                        is AutoBackupResult.Success -> {
+                          Toast.makeText(
+                              context,
+                              "Backup saved: ${result.fileName}",
+                              Toast.LENGTH_SHORT
+                            )
+                            .show()
+                        }
+                        is AutoBackupResult.Failure -> {
+                          Toast.makeText(
+                              context,
+                              "Backup failed: ${result.message}",
+                              Toast.LENGTH_LONG
+                            )
+                            .show()
+                        }
+                      }
+                      if (autoBackupEnabled) {
+                        nextScheduledBackupMillis =
+                          AutoBackupScheduler.getNextScheduledTimeMillis(context)
+                      }
+                      isRunningAutoBackupNow = false
+                    }
+                  }
                 )
               )
           )
@@ -326,4 +545,52 @@ fun BackupAndRestore(
     recentLogs = csvRecentLogs.toList(),
     onDismiss = {},
   )
+
+  if (showFrequencyDialog) {
+    val options =
+      listOf(
+        AutoBackupFrequency.EVERY_12_HOURS to "Every 12 hours",
+        AutoBackupFrequency.EVERY_24_HOURS to "Every 24 hours",
+        AutoBackupFrequency.EVERY_7_DAYS to "Every 7 days",
+      )
+    AlertDialog(
+      onDismissRequest = { showFrequencyDialog = false },
+      title = { Text("Backup Frequency") },
+      text = {
+        Column {
+          options.forEach { (freq, label) ->
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clickable {
+                    autoBackupFrequencyHours = freq.hours
+                    if (autoBackupEnabled) {
+                      AutoBackupScheduler.schedulePeriodic(context, freq.hours)
+                    }
+                    showFrequencyDialog = false
+                  }
+                  .padding(vertical = 8.dp),
+              verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+              RadioButton(
+                selected = autoBackupFrequencyHours == freq.hours,
+                onClick = {
+                  autoBackupFrequencyHours = freq.hours
+                  if (autoBackupEnabled) {
+                    AutoBackupScheduler.schedulePeriodic(context, freq.hours)
+                  }
+                  showFrequencyDialog = false
+                },
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(label, style = MaterialTheme.typography.bodyLarge)
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showFrequencyDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
 }

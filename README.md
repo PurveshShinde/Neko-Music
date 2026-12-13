@@ -21,14 +21,14 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 
 ---
 
-## Direct Download
+## Download & Installation
 
 <p align="center">
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.2.7-universal.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.7-universal.apk">
     <img src="https://img.shields.io/badge/Direct_Download-Universal_APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download Universal APK" />
   </a>
   &nbsp;&nbsp;
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.2.7-arm64.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.7-arm64.apk">
     <img src="https://img.shields.io/badge/Direct_Download-ARM64_APK-blue?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download ARM64 APK" />
   </a>
   &nbsp;&nbsp;
@@ -39,19 +39,20 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 
 > 💡 **Which one should you download?**
 >
-> - **ARM64 APK** *(Recommended, ~30 MB)*: Optimized for all modern 64-bit Android phones and tablets (e.g., Samsung Galaxy S/A series, Google Pixel, Xiaomi, OnePlus, Nothing Phone). Smaller download size with native 64-bit performance.
 > - **Universal APK** *(~59 MB)*: Works on **any** Android device (ARM64, ARMv7, x86, x86_64), including older smartphones, emulators, and Android TV boxes. Choose this if you are unsure which processor your device uses!
+> - **ARM64 APK** *(Recommended, ~30 MB)*: Optimized for all modern 64-bit Android phones and tablets (e.g., Samsung Galaxy S/A series, Google Pixel, Xiaomi, OnePlus, Nothing Phone). Smaller download size with native 64-bit performance.
+>
+> All releases are also available on the **[GitHub Releases](https://github.com/PurveshShinde/Neko-Music/releases/latest)** page. For prerequisites, SDK/NDK configuration, signing keys, and building from source, see **[SETUP.md](SETUP.md)** and **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ---
 
 ## Table of Contents
 
 - [Overview](#overview)
-- [Direct Download](#direct-download)
+- [Download & Installation](#download--installation)
 - [Screenshots](#screenshots)
 - [Features](#features)
 - [Audio Extensions](#audio-extensions)
-- [Download & Installation](#download--installation)
 - [Architecture](#architecture)
 - [Documentation](#documentation)
 - [Contributors](#contributors)
@@ -110,6 +111,7 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 - **Gapless Playback &amp; Crossfade** — Configurable crossfade durations and gapless audio track transitions.
 - **Audio &amp; Video Mode Switching** — Toggle seamlessly between audio-only streams and companion video playback.
 - **Smart Queue Management** — Dynamic queue insertion, playlist mixing, and persistent queue state across app launches.
+- **Dedicated Podcasts Section** — Browse, follow, and stream podcasts and episodes with personalized recommendations.
 </details>
 
 <details>
@@ -126,11 +128,10 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 <summary><b>Lyrics &amp; Visuals</b></summary>
 <br>
 
-- **Multi-Source Synced Lyrics** — Fallback aggregation across LRCLIB, KuGou, BetterLyrics, SimpMusic, YouLyPlus, and Unison.
+- **Multi-Source Synced Lyrics** — Fallback aggregation across LRCLIB, KuGou, BetterLyrics, SimpMusic, YouLyPlus, Paxsenix, and Unison.
 - **Syllable-Level Synchronization** — Word-by-word synchronized lyric rendering.
 - **AI Lyrics Translation** — In-app translation for foreign language lyrics using user-provided API keys (OpenRouter, DeepL, or Mistral AI).
 - **Animated Video Canvas** — Looping canvas video support for compatible tracks via Apple Music Canvas integration.
-- **Song Recognition** — On-device audio recognition powered by ShazamKit (`:shazamkit`).
 </details>
 
 <details>
@@ -140,8 +141,9 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 - **True AMOLED Dark Mode** — Pitch-black surfaces (`#000000`) optimized for battery efficiency on OLED displays.
 - **Liquid Glass Aesthetic** — Modern glassmorphism, customizable blur backdrops, and squircle corner geometry.
 - **Dynamic Monet Theming** — Theme accent colors adapt dynamically to current track album artwork.
-- **Glance Home Screen Widgets** — Multiple widget styles including Modern Flow, Vinyl Turntable, Compact Glow, and Music Recognizer.
+- **Glance Home Screen Widgets** — Multiple widget styles including Modern Flow, Vinyl Turntable, and Compact Glow.
 - **Customizable Layouts** — Adjustable player styles (Material 3 and Apple-inspired), thumbnail visibility, and UI density.
+- **Music Flow, Ambient Mode & Replay** — Full-screen Music Flow discovery, Ambient Mode, and personalized Year in Music (Replay) stats.
 </details>
 
 <details>
@@ -153,6 +155,8 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 - **Last.fm Scrobbling** — Automatic track scrobbling and now-playing status updates.
 - **Discord Rich Presence** — Displays currently playing track, artist, and playback progress on Discord.
 - **Local Audio Indexing** — Scan, index, and organize local device music alongside streaming catalogs.
+- **AI Playlist Generation & Taste Mix** — Generate personalized playlists and Taste Mixes from your local listening profile and prompts.
+- **Self-Hosted Media Servers** — Connect and stream from Jellyfin and Navidrome servers.
 </details>
 
 ---
@@ -171,20 +175,6 @@ Neko Music includes native client support for self-hosted audio extension server
 
 ---
 
-## Download & Installation
-
-### Pre-compiled Releases
-Pre-built APKs for supported architectures are available via direct download below or on the **[Releases](https://github.com/PurveshShinde/Neko-Music/releases/latest)** page:
-
-| Package | Direct Download | Target Architecture | Size |
-| :--- | :--- | :--- | :--- |
-| **Universal APK** | [**Download Universal APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.2.7-universal.apk) | All Android devices (ARM64, ARMv7, x86, x86_64) | ~59 MB |
-| **ARM64 APK** | [**Download ARM64 APK**](https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.2.7-arm64.apk) | Modern 64-bit devices (recommended) | ~30 MB |
-
-> 💡 **Tip:** For prerequisites, SDK/NDK configuration, signing keys, and step-by-step building from source, refer to **[SETUP.md](SETUP.md)**. For contribution guidelines and pull requests, see **[CONTRIBUTING.md](CONTRIBUTING.md)**.
-
----
-
 ## Architecture
 
 Neko Music is built on a clean, modular multi-project Gradle architecture:
@@ -199,7 +189,6 @@ Neko Music is built on a clean, modular multi-project Gradle architecture:
 | **`:lyrics`** | Synchronized lyrics engine with fallback chain across 6+ providers and AI translation |
 | **`:usbaudio`** | Native C++ JNI bridge and USB Host driver for Bit-Perfect DAC output |
 | **`:audio-dsp`** | Equalizer engine, parametric EQ, and digital signal processing (`:dsp-core`) |
-| **`:shazamkit`** | Audio fingerprinting and song recognition via Shazam API |
 | **`:canvas`** / **`:applecanvas`** | Animated video canvas playback engine and providers |
 | **`:metadata`** | Metadata enrichment from Spotify, MusicBrainz, and Last.fm |
 

@@ -19,6 +19,8 @@ import neko.music.app.extensions.zipInputStream
 import neko.music.app.extensions.zipOutputStream
 import neko.music.app.playback.MusicService
 import neko.music.app.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
+import neko.music.app.utils.AutoBackupResult
+import neko.music.app.utils.BackupCoordinator
 import neko.music.app.utils.reportException
 import java.io.FileInputStream
 import java.util.zip.ZipEntry
@@ -46,26 +48,13 @@ class BackupRestoreViewModel
 @Inject
 constructor(
   val database: MusicDatabase,
+  private val backupCoordinator: BackupCoordinator,
 ) : ViewModel() {
 
   suspend fun backup(context: Context, uri: Uri) =
     withContext(Dispatchers.IO) {
-      runCatching {
-          context.applicationContext.contentResolver.openOutputStream(uri)?.use {
-            it.buffered().zipOutputStream().use { outputStream ->
-              (context.filesDir / "datastore" / SETTINGS_FILENAME).inputStream().buffered().use {
-                inputStream ->
-                outputStream.putNextEntry(ZipEntry(SETTINGS_FILENAME))
-                inputStream.copyTo(outputStream)
-              }
-              database.checkpoint()
-              FileInputStream(database.openHelper.writableDatabase.path).use { inputStream ->
-                outputStream.putNextEntry(ZipEntry(InternalDatabase.DB_NAME))
-                inputStream.copyTo(outputStream)
-              }
-            }
-          }
-        }
+      backupCoordinator
+        .createManualBackup(uri)
         .onSuccess {
           withContext(Dispatchers.Main) {
             Toast.makeText(context, R.string.backup_create_success, Toast.LENGTH_SHORT).show()
@@ -79,9 +68,12 @@ constructor(
         }
     }
 
+  suspend fun runAutomaticBackupNow(): AutoBackupResult = backupCoordinator.runAutomaticBackup()
+
   suspend fun restore(context: Context, uri: Uri) =
     withContext(Dispatchers.IO) {
-      runCatching {
+      backupCoordinator.withBackupLock {
+        runCatching {
           Timber.tag("RESTORE").i("Starting restore from URI: $uri")
           context.applicationContext.contentResolver.openInputStream(uri)?.use { raw ->
             raw.zipInputStream().use { inputStream ->
@@ -130,7 +122,7 @@ constructor(
                           .show()
                       }
                       tempFile.delete()
-                      return@withContext
+                      return@withBackupLock
                     }
 
                     try {
@@ -167,7 +159,7 @@ constructor(
                           .show()
                       }
                       tempFile.delete()
-                      return@withContext
+                      return@withBackupLock
                     }
                   }
                   else -> {
@@ -205,6 +197,7 @@ constructor(
               .show()
           }
         }
+      }
     }
 
   suspend fun previewCsvFile(context: Context, uri: Uri): CsvImportState =

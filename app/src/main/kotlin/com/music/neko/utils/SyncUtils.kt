@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -96,13 +98,54 @@ data class SyncState(
   val currentOperation: String = ""
 )
 
+internal interface SyncRemoteGateway {
+  suspend fun fetchLikedSongs(): Result<List<SongItem>>
+
+  suspend fun likeVideo(videoId: String, like: Boolean): Result<Unit>
+
+  suspend fun fetchLibrarySongs(): Result<List<SongItem>>
+
+  suspend fun fetchSavedPlaylists(): Result<List<PlaylistItem>>
+
+  suspend fun fetchPlaylistSongs(browseId: String): Result<List<SongItem>>
+}
+
+private object DefaultSyncRemoteGateway : SyncRemoteGateway {
+  override suspend fun fetchLikedSongs(): Result<List<SongItem>> =
+    YouTube.playlist("LM").completed().map { it.songs }
+
+  override suspend fun likeVideo(videoId: String, like: Boolean): Result<Unit> =
+    YouTube.likeVideo(videoId, like).map { Unit }
+
+  override suspend fun fetchLibrarySongs(): Result<List<SongItem>> =
+    YouTube.library("FEmusic_liked_videos").completed().map { page ->
+      page.items.filterIsInstance<SongItem>().reversed()
+    }
+
+  override suspend fun fetchSavedPlaylists(): Result<List<PlaylistItem>> =
+    YouTube.library("FEmusic_liked_playlists").completed().map { page ->
+      page.items
+        .filterIsInstance<PlaylistItem>()
+        .filterNot { it.id == "LM" || it.id == "SE" }
+        .reversed()
+    }
+
+  override suspend fun fetchPlaylistSongs(browseId: String): Result<List<SongItem>> =
+    YouTube.playlist(browseId).completed().map { it.songs }
+}
+
 @Singleton
 class SyncUtils
-@Inject
-constructor(
+internal constructor(
   @ApplicationContext private val context: Context,
   private val database: MusicDatabase,
+  private val remoteGateway: SyncRemoteGateway,
 ) {
+  @Inject
+  constructor(
+    @ApplicationContext context: Context,
+    database: MusicDatabase,
+  ) : this(context, database, DefaultSyncRemoteGateway)
   private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
     if (throwable !is CancellationException) {
       Timber.e(throwable, "Sync coroutine exception")
@@ -114,6 +157,7 @@ constructor(
 
   private val syncChannel = Channel<SyncOperation>(Channel.BUFFERED)
   private var processingJob: Job? = null
+  private val likedSongsSyncMutex = Mutex()
 
   private val _syncState = MutableStateFlow(SyncState())
   val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -359,7 +403,7 @@ constructor(
 
       try {
 
-        executeSyncLikedSongs()
+        val likedSongsSynced = executeSyncLikedSongs()
         delay(DB_OPERATION_DELAY_MS)
 
         executeSyncLibrarySongs()
@@ -382,8 +426,10 @@ constructor(
 
         executeSyncAutoSyncPlaylists()
 
-        context.dataStore.edit { settings ->
-          settings[LastFullSyncKey] = LocalDateTime.now().toEpochSecond(ZoneOffset.UTC)
+        if (likedSongsSynced) {
+          context.dataStore.edit { settings ->
+            settings[LastFullSyncKey] = LocalDateTime.now().toEpochSecond(ZoneOffset.UTC)
+          }
         }
 
         updateState { copy(overallStatus = SyncStatus.Completed, currentOperation = "") }
@@ -408,98 +454,115 @@ constructor(
         return@withContext
       }
 
-      withRetry { YouTube.likeVideo(s.id, s.liked) }
+      withRetry { remoteGateway.likeVideo(s.id, s.liked).getOrThrow() }
         .onFailure { e -> Timber.e(e, "Failed to like song on YouTube: ${s.id}") }
     }
 
-  private suspend fun executeSyncLikedSongs() =
+  private suspend fun executeSyncLikedSongs(): Boolean =
     withContext(Dispatchers.IO) {
       if (!isLoggedIn()) {
         Timber.w("Skipping syncLikedSongs - user not logged in")
-        return@withContext
+        return@withContext false
       }
 
-      updateState {
-        copy(likedSongs = SyncStatus.Syncing, currentOperation = "Syncing liked songs")
-      }
+      likedSongsSyncMutex.withLock {
+        updateState {
+          copy(likedSongs = SyncStatus.Syncing, currentOperation = "Syncing liked songs")
+        }
 
-      withRetry { YouTube.playlist("LM").completed() }
-        .onSuccess { result ->
-          result
-            .onSuccess { page ->
-              try {
-                val remoteSongs = page.songs
-                val remoteIds = remoteSongs.map { it.id }.toSet()
-                val localSongs = database.likedSongsByNameAsc().first()
+        var allLikesPushed = true
 
-                val lastSync = context.dataStore.get(LastFullSyncKey, 0L)
+        withRetry { remoteGateway.fetchLikedSongs().getOrThrow() }
+          .onSuccess { remoteSongs ->
+            try {
+              val remoteIds = remoteSongs.map { it.id }.toSet()
+              val localSongs = database.likedSongsByNameAsc().first()
 
+              val lastSync = context.dataStore.get(LastFullSyncKey, 0L)
+
+              if (remoteSongs.isEmpty() && localSongs.isNotEmpty()) {
+                allLikesPushed = false
+                Timber.w(
+                  "syncLikedSongs: Remote LM returned empty with ${localSongs.size} local liked songs; skipping removal to preserve local likes"
+                )
+              } else {
                 localSongs
                   .filterNot { it.id in remoteIds || it.song.isLocal }
                   .forEach { song ->
                     try {
                       val likedDate = song.song.likedDate
-                      if (likedDate == null || likedDate.toEpochSecond(ZoneOffset.UTC) > lastSync) {
-                        // Schedule a migration/backfill job for songs with null likedDate
-                        withRetry { YouTube.likeVideo(song.id, true) }
+                      if (
+                        lastSync == 0L ||
+                          likedDate == null ||
+                          likedDate.toEpochSecond(ZoneOffset.UTC) > lastSync
+                      ) {
+                        withRetry { remoteGateway.likeVideo(song.id, true).getOrThrow() }
                           .onFailure { e ->
+                            allLikesPushed = false
                             Timber.e(e, "Failed to like song on YouTube: ${song.id}")
                           }
+                        if (likedDate == null) {
+                          database.update(song.song.copy(likedDate = LocalDateTime.now()))
+                        }
                       } else {
                         database.update(song.song.localToggleLike())
                       }
                       delay(DB_OPERATION_DELAY_MS)
                     } catch (e: Exception) {
+                      allLikesPushed = false
                       Timber.e(e, "Failed to update song: ${song.id}")
                     }
                   }
-
-                val now = LocalDateTime.now()
-                remoteSongs.forEachIndexed { index, song ->
-                  try {
-                    val dbSong = database.song(song.id).firstOrNull()
-                    val timestamp = now.minusSeconds(index.toLong())
-                    val isVideoSong = song.isVideoSong
-
-                    database.transaction {
-                      if (dbSong == null) {
-                        insert(song.toMediaMetadata()) {
-                          it.copy(liked = true, likedDate = timestamp, isVideo = isVideoSong)
-                        }
-                      } else if (!dbSong.song.liked || dbSong.song.isVideo != isVideoSong) {
-                        val newLikedDate =
-                          if (!dbSong.song.liked) timestamp else dbSong.song.likedDate
-                        update(
-                          dbSong.song.copy(
-                            liked = true,
-                            likedDate = newLikedDate,
-                            isVideo = isVideoSong
-                          )
-                        )
-                      }
-                    }
-                    delay(DB_OPERATION_DELAY_MS)
-                  } catch (e: Exception) {
-                    Timber.e(e, "Failed to process song: ${song.id}")
-                  }
-                }
-
-                updateState { copy(likedSongs = SyncStatus.Completed) }
-                Timber.d("Synced ${remoteSongs.size} liked songs")
-              } catch (e: Exception) {
-                Timber.e(e, "Error processing liked songs")
-                updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
               }
-            }
-            .onFailure { e ->
-              Timber.e(e, "Failed to fetch liked songs from YouTube")
+
+              val now = LocalDateTime.now()
+              remoteSongs.forEachIndexed { index, song ->
+                try {
+                  val dbSong = database.song(song.id).firstOrNull()
+                  val timestamp = now.minusSeconds(index.toLong())
+                  val isVideoSong = song.isVideoSong
+
+                  database.transaction {
+                    if (dbSong == null) {
+                      insert(song.toMediaMetadata()) {
+                        it.copy(liked = true, likedDate = timestamp, isVideo = isVideoSong)
+                      }
+                    } else if (
+                      !dbSong.song.liked ||
+                        dbSong.song.likedDate != timestamp ||
+                        dbSong.song.isVideo != isVideoSong
+                    ) {
+                      update(
+                        dbSong.song.copy(
+                          liked = true,
+                          likedDate = timestamp,
+                          isVideo = isVideoSong
+                        )
+                      )
+                    }
+                  }
+                  delay(DB_OPERATION_DELAY_MS)
+                } catch (e: Exception) {
+                  Timber.e(e, "Failed to process song: ${song.id}")
+                }
+              }
+
+              updateState { copy(likedSongs = SyncStatus.Completed) }
+              Timber.d("Synced ${remoteSongs.size} liked songs")
+            } catch (e: Exception) {
+              allLikesPushed = false
+              Timber.e(e, "Error processing liked songs")
               updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
             }
-        }
-        .onFailure { e ->
-          Timber.e(e, "Failed to sync liked songs after retries")
-          updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
-        }
+          }
+          .onFailure { e ->
+            allLikesPushed = false
+            Timber.e(e, "Failed to sync liked songs after retries")
+            updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
+          }
+
+        allLikesPushed
+      }
     }
 
   private suspend fun executeSyncLibrarySongs() =
@@ -513,53 +576,52 @@ constructor(
         copy(librarySongs = SyncStatus.Syncing, currentOperation = "Syncing library songs")
       }
 
-      withRetry { YouTube.library("FEmusic_liked_videos").completed() }
-        .onSuccess { result ->
-          result
-            .onSuccess { page ->
-              try {
-                val remoteSongs = page.items.filterIsInstance<SongItem>().reversed()
-                val remoteIds = remoteSongs.map { it.id }.toSet()
-                val localSongs = database.songsByNameAsc().first()
+      withRetry { remoteGateway.fetchLibrarySongs().getOrThrow() }
+        .onSuccess { remoteSongs ->
+          try {
+            val remoteIds = remoteSongs.map { it.id }.toSet()
+            val localSongs = database.songsByNameAsc().first()
 
-                localSongs
-                  .filterNot { it.id in remoteIds }
-                  .forEach { song ->
-                    try {
-                      database.update(song.song.toggleLibrary())
-                      delay(DB_OPERATION_DELAY_MS)
-                    } catch (e: Exception) {
-                      Timber.e(e, "Failed to update song: ${song.id}")
-                    }
-                  }
-
-                remoteSongs.forEach { song ->
+            if (remoteSongs.isEmpty() && localSongs.isNotEmpty()) {
+              Timber.w(
+                "syncLibrarySongs: Remote library returned empty with ${localSongs.size} local songs; skipping removal to preserve local library"
+              )
+            } else {
+              localSongs
+                .filterNot { it.id in remoteIds || it.song.isLocal }
+                .forEach { song ->
                   try {
-                    val dbSong = database.song(song.id).firstOrNull()
-                    database.transaction {
-                      if (dbSong == null) {
-                        insert(song.toMediaMetadata()) { it.toggleLibrary() }
-                      } else if (dbSong.song.inLibrary == null) {
-                        update(dbSong.song.toggleLibrary())
-                      }
-                    }
+                    // Only clear inLibrary here; never wipe liked/likedDate from library sync.
+                    database.update(song.song.copy(inLibrary = null))
                     delay(DB_OPERATION_DELAY_MS)
                   } catch (e: Exception) {
-                    Timber.e(e, "Failed to process song: ${song.id}")
+                    Timber.e(e, "Failed to update song: ${song.id}")
                   }
                 }
+            }
 
-                updateState { copy(librarySongs = SyncStatus.Completed) }
-                Timber.d("Synced ${remoteSongs.size} library songs")
+            remoteSongs.forEach { song ->
+              try {
+                val dbSong = database.song(song.id).firstOrNull()
+                database.transaction {
+                  if (dbSong == null) {
+                    insert(song.toMediaMetadata()) { it.toggleLibrary() }
+                  } else if (dbSong.song.inLibrary == null) {
+                    update(dbSong.song.toggleLibrary())
+                  }
+                }
+                delay(DB_OPERATION_DELAY_MS)
               } catch (e: Exception) {
-                Timber.e(e, "Error processing library songs")
-                updateState { copy(librarySongs = SyncStatus.Error(e.message ?: "Unknown error")) }
+                Timber.e(e, "Failed to process song: ${song.id}")
               }
             }
-            .onFailure { e ->
-              Timber.e(e, "Failed to fetch library songs from YouTube")
-              updateState { copy(librarySongs = SyncStatus.Error(e.message ?: "Unknown error")) }
-            }
+
+            updateState { copy(librarySongs = SyncStatus.Completed) }
+            Timber.d("Synced ${remoteSongs.size} library songs")
+          } catch (e: Exception) {
+            Timber.e(e, "Error processing library songs")
+            updateState { copy(librarySongs = SyncStatus.Error(e.message ?: "Unknown error")) }
+          }
         }
         .onFailure { e ->
           Timber.e(e, "Failed to sync library songs after retries")
@@ -913,81 +975,71 @@ constructor(
         copy(playlists = SyncStatus.Syncing, currentOperation = "Syncing saved playlists")
       }
 
-      withRetry { YouTube.library("FEmusic_liked_playlists").completed() }
-        .onSuccess { result ->
-          result
-            .onSuccess { page ->
-              try {
-                val remotePlaylists =
-                  page.items
-                    .filterIsInstance<PlaylistItem>()
-                    .filterNot { it.id == "LM" || it.id == "SE" }
-                    .reversed()
-                val remoteIds = remotePlaylists.map { it.id }.toSet()
+      withRetry { remoteGateway.fetchSavedPlaylists().getOrThrow() }
+        .onSuccess { remotePlaylists ->
+          try {
+            val remoteIds = remotePlaylists.map { it.id }.toSet()
 
-                val localPlaylists = database.playlistsByNameAsc().first()
-                localPlaylists
-                  .filterNot { it.playlist.browseId in remoteIds }
-                  .filterNot { it.playlist.browseId == null }
-                  .forEach { playlist ->
-                    try {
-                      database.update(playlist.playlist.localToggleLike())
-                      delay(DB_OPERATION_DELAY_MS)
-                    } catch (e: Exception) {
-                      Timber.e(e, "Failed to update playlist: ${playlist.id}")
-                    }
-                  }
-
-                for (playlist in remotePlaylists) {
+            val localPlaylists = database.playlistsByNameAsc().first()
+            if (remotePlaylists.isNotEmpty()) {
+              localPlaylists
+                .filterNot { it.playlist.browseId in remoteIds }
+                .filterNot { it.playlist.browseId == null }
+                .forEach { playlist ->
                   try {
-                    var playlistEntity =
-                      localPlaylists.find { it.playlist.browseId == playlist.id }?.playlist
-
-                    if (playlistEntity == null) {
-                      playlistEntity =
-                        PlaylistEntity(
-                          name = playlist.title,
-                          browseId = playlist.id,
-                          thumbnailUrl = playlist.thumbnail,
-                          isEditable = playlist.isEditable,
-                          bookmarkedAt = LocalDateTime.now(),
-                          remoteSongCount =
-                            playlist.songCountText?.let {
-                              Regex("""\d+""").find(it)?.value?.toIntOrNull()
-                            },
-                          playEndpointParams = playlist.playEndpoint?.params,
-                          shuffleEndpointParams = playlist.shuffleEndpoint?.params,
-                          radioEndpointParams = playlist.radioEndpoint?.params
-                        )
-                      database.insert(playlistEntity)
-                      Timber.d(
-                        "syncSavedPlaylists: Created new playlist ${playlist.title} (${playlist.id})"
-                      )
-                    } else {
-                      database.update(playlistEntity, playlist)
-                      Timber.d(
-                        "syncSavedPlaylists: Updated existing playlist ${playlist.title} (${playlist.id})"
-                      )
-                    }
-
-                    executeSyncPlaylist(playlist.id, playlistEntity.id)
+                    database.update(playlist.playlist.localToggleLike())
                     delay(DB_OPERATION_DELAY_MS)
                   } catch (e: Exception) {
-                    Timber.e(e, "Failed to sync playlist ${playlist.title}")
+                    Timber.e(e, "Failed to update playlist: ${playlist.id}")
                   }
                 }
+            }
 
-                updateState { copy(playlists = SyncStatus.Completed) }
-                Timber.d("Synced ${remotePlaylists.size} saved playlists")
+            for (playlist in remotePlaylists) {
+              try {
+                var playlistEntity =
+                  localPlaylists.find { it.playlist.browseId == playlist.id }?.playlist
+
+                if (playlistEntity == null) {
+                  playlistEntity =
+                    PlaylistEntity(
+                      name = playlist.title,
+                      browseId = playlist.id,
+                      thumbnailUrl = playlist.thumbnail,
+                      isEditable = playlist.isEditable,
+                      bookmarkedAt = LocalDateTime.now(),
+                      remoteSongCount =
+                        playlist.songCountText?.let {
+                          Regex("""\d+""").find(it)?.value?.toIntOrNull()
+                        },
+                      playEndpointParams = playlist.playEndpoint?.params,
+                      shuffleEndpointParams = playlist.shuffleEndpoint?.params,
+                      radioEndpointParams = playlist.radioEndpoint?.params
+                    )
+                  database.insert(playlistEntity)
+                  Timber.d(
+                    "syncSavedPlaylists: Created new playlist ${playlist.title} (${playlist.id})"
+                  )
+                } else {
+                  database.update(playlistEntity, playlist)
+                  Timber.d(
+                    "syncSavedPlaylists: Updated existing playlist ${playlist.title} (${playlist.id})"
+                  )
+                }
+
+                executeSyncPlaylist(playlist.id, playlistEntity.id)
+                delay(DB_OPERATION_DELAY_MS)
               } catch (e: Exception) {
-                Timber.e(e, "Error processing saved playlists")
-                updateState { copy(playlists = SyncStatus.Error(e.message ?: "Unknown error")) }
+                Timber.e(e, "Failed to sync playlist ${playlist.title}")
               }
             }
-            .onFailure { e ->
-              Timber.e(e, "syncSavedPlaylists: Failed to fetch playlists from YouTube")
-              updateState { copy(playlists = SyncStatus.Error(e.message ?: "Unknown error")) }
-            }
+
+            updateState { copy(playlists = SyncStatus.Completed) }
+            Timber.d("Synced ${remotePlaylists.size} saved playlists")
+          } catch (e: Exception) {
+            Timber.e(e, "Error processing saved playlists")
+            updateState { copy(playlists = SyncStatus.Error(e.message ?: "Unknown error")) }
+          }
         }
         .onFailure { e ->
           Timber.e(e, "Failed to sync saved playlists after retries")
@@ -1027,12 +1079,10 @@ constructor(
     withContext(Dispatchers.IO) {
       Timber.d("syncPlaylist: Starting sync for browseId=$browseId, playlistId=$playlistId")
 
-      withRetry { YouTube.playlist(browseId).completed() }
-        .onSuccess { result ->
-          result
-            .onSuccess { page ->
-              try {
-                val songs = page.songs.map(SongItem::toMediaMetadata)
+      withRetry { remoteGateway.fetchPlaylistSongs(browseId).getOrThrow() }
+        .onSuccess { remoteSongs ->
+          try {
+            val songs = remoteSongs.map(SongItem::toMediaMetadata)
                 Timber.d("syncPlaylist: Fetched ${songs.size} songs from remote")
 
                 if (songs.isEmpty()) {
@@ -1113,12 +1163,10 @@ constructor(
                     )
                   }
                 }
-                Timber.d("syncPlaylist: Successfully synced playlist")
-              } catch (e: Exception) {
-                Timber.e(e, "Error processing playlist sync")
-              }
-            }
-            .onFailure { e -> Timber.e(e, "syncPlaylist: Failed to fetch playlist from YouTube") }
+            Timber.d("syncPlaylist: Successfully synced playlist")
+          } catch (e: Exception) {
+            Timber.e(e, "Error processing playlist sync")
+          }
         }
         .onFailure { e -> Timber.e(e, "syncPlaylist: Failed after retries") }
     }
