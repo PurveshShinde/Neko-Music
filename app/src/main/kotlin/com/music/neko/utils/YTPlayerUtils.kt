@@ -21,7 +21,14 @@ import neko.music.app.utils.YTPlayerUtils.STREAM_FALLBACK_CLIENTS
 import neko.music.app.utils.YTPlayerUtils.validateStatus
 import neko.music.app.utils.cipher.CipherDeobfuscator
 import neko.music.app.utils.potoken.PoTokenGenerator
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
@@ -65,6 +72,56 @@ object YTPlayerUtils {
    * playback service. Used by [validateStatus] so the probe and the real request match.
    */
   private const val VALIDATION_CHUNK_LENGTH = 512 * 1024L
+  private const val HOT_STREAM_TTL_MS = 5 * 60 * 1000L
+
+  private data class CachedPlayback(
+    val data: PlaybackData,
+    val expiresAtMs: Long,
+  )
+
+  private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val hotStreamCache = ConcurrentHashMap<String, CachedPlayback>()
+  private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<PlaybackData>>>()
+
+  fun invalidateStreamUrl(url: String) {
+    hotStreamCache.entries.removeIf { it.value.data.streamUrl == url }
+  }
+
+  fun clearHotStreamCache() {
+    hotStreamCache.clear()
+  }
+
+  fun prefetchStream(
+    videoId: String,
+    audioQuality: AudioQuality,
+    connectivityManager: ConnectivityManager,
+  ) {
+    if (videoId.isBlank()) return
+    val key = cacheKey(videoId, audioQuality)
+    val now = System.currentTimeMillis()
+    val cached = hotStreamCache[key]
+    if (cached != null && cached.expiresAtMs > now) return
+    if (inFlightResolutions.containsKey(key)) return
+
+    resolverScope.launch {
+      playerResponseForPlayback(
+        videoId = videoId,
+        audioQuality = audioQuality,
+        connectivityManager = connectivityManager,
+      )
+    }
+  }
+
+  private fun cacheKey(videoId: String, audioQuality: AudioQuality): String {
+    val isLoggedIn = !com.music.innertube.YouTube.cookie.isNullOrBlank()
+    val targetMaxKbps =
+      if (isLoggedIn || audioQuality.permitsHigh()) {
+        audioQuality.maxKbps.coerceAtMost(320)
+      } else {
+        audioQuality.maxKbps.coerceAtMost(160)
+      }
+    return "${videoId}_$targetMaxKbps"
+  }
 
   /**
    * Compact, redacted description of a googlevideo stream URL, for logging.
@@ -229,6 +286,46 @@ object YTPlayerUtils {
     playlistId: String? = null,
     audioQuality: AudioQuality,
     connectivityManager: ConnectivityManager,
+  ): Result<PlaybackData> {
+    val key = cacheKey(videoId, audioQuality)
+    val now = System.currentTimeMillis()
+    hotStreamCache[key]?.let { cached ->
+      if (cached.expiresAtMs > now) {
+        return Result.success(cached.data)
+      } else {
+        hotStreamCache.remove(key, cached)
+      }
+    }
+
+    inFlightResolutions[key]?.let { existing ->
+      return existing.await()
+    }
+
+    val deferred = CompletableDeferred<Result<PlaybackData>>()
+    val raceWinner = inFlightResolutions.putIfAbsent(key, deferred)
+    if (raceWinner != null) {
+      return raceWinner.await()
+    }
+
+    val result =
+      try {
+        resolvePlaybackUncached(videoId, audioQuality)
+          .onSuccess { data ->
+            val ttlMs =
+              minOf(HOT_STREAM_TTL_MS, data.streamExpiresInSeconds.toLong() * 1000L / 2L)
+                .coerceAtLeast(30_000L)
+            hotStreamCache[key] = CachedPlayback(data, System.currentTimeMillis() + ttlMs)
+          }
+      } finally {
+        inFlightResolutions.remove(key, deferred)
+      }
+    deferred.complete(result)
+    return result
+  }
+
+  private suspend fun resolvePlaybackUncached(
+    videoId: String,
+    audioQuality: AudioQuality,
   ): Result<PlaybackData> = runCatching {
     val isLoggedIn = !com.music.innertube.YouTube.cookie.isNullOrBlank()
     val targetMaxKbps = if (isLoggedIn || audioQuality.permitsHigh()) {

@@ -1149,7 +1149,16 @@ suspend fun fetchChangelogForVersion(currentVersion: String): WhatsNewInfo? =
           break
         }
       }
-      val release = matchedRelease ?: return@withContext null
+      val release = matchedRelease
+      if (release == null) {
+        val (repoDesc, repoSections) = fetchChangelogFromRepoMarkdown("v$cleanCurrent")
+        if (repoDesc == null && repoSections.isEmpty()) return@withContext null
+        return@withContext WhatsNewInfo(
+          changelog = repoSections,
+          description = repoDesc,
+          releaseUrl = neko.music.app.config.NekoUpdateConfig.releasePageUrl("v$cleanCurrent"),
+        )
+      }
       val tag = release.getString("tag_name")
       val releaseUrl =
         release.optString("html_url").takeIf { it.isNotBlank() }
@@ -1481,8 +1490,27 @@ suspend fun fetchReleaseHistory(): List<CategorizedReleaseNotes> =
 internal fun isGenericReleaseBody(body: String): Boolean {
   val trimmed = body.trim()
   if (trimmed.isBlank()) return true
-  return trimmed.contains("See the commit history", ignoreCase = true) ||
-    trimmed.contains("CHANGELOG.md for details", ignoreCase = true)
+  if (
+    trimmed.contains("See the commit history", ignoreCase = true) ||
+      trimmed.contains("CHANGELOG.md for details", ignoreCase = true)
+  ) {
+    return true
+  }
+  val (desc, sections) = parseMarkdownToSections(trimmed)
+  val nonDownloadSections =
+    sections.filterNot {
+      it.title.equals("Downloads", ignoreCase = true) ||
+        it.title.equals("Assets", ignoreCase = true)
+    }
+  val hasMeaningfulDesc =
+    !desc.isNullOrBlank() &&
+      !desc.lines().all { line ->
+        val l = line.trim()
+        l.isBlank() ||
+          l.startsWith("## ") ||
+          l.startsWith("**Full Changelog**:", ignoreCase = true)
+      }
+  return nonDownloadSections.isEmpty() && !hasMeaningfulDesc
 }
 
 internal fun fetchChangelogFromRepoMarkdown(tag: String): Pair<String?, List<ChangelogSection>> {

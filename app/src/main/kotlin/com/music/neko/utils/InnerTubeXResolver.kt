@@ -308,6 +308,7 @@ object InnerTubeXResolver {
    */
   fun onRefused(url: String): String? {
     val refused = minted.remove(url) ?: return null
+    YTPlayerUtils.invalidateStreamUrl(url)
     exclude(refused.videoId, refused.profileId)
     // A refused ciphered URL is the signal the remote cipher config may be stale; it has its own
     // cooldown.
@@ -324,6 +325,7 @@ object InnerTubeXResolver {
   fun onSessionChanged() {
     excluded.clear()
     minted.clear()
+    YTPlayerUtils.clearHotStreamCache()
     // A new cookie or visitor means a new player config and PoToken binding.
     if (prefs != null) warm(0)
   }
@@ -341,6 +343,6 @@ object InnerTubeXResolver {
   private const val EXCLUDE_MS = 10 * 60 * 1000L
   private const val MAX_REMEMBERED = 64
   /** Off the cold-start path; the first tap on a track is rarely sooner. */
-  private const val WARM_DELAY_MS = 2_000L
+  private const val WARM_DELAY_MS = 300L
   private const val KEPT_PLAYERS = 3
 }

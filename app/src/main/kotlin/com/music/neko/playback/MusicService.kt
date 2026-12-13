@@ -2134,6 +2134,10 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
 
     originalQueueSize = 0
     if (queue.preloadItem != null) {
+      val preloadId = queue.preloadItem!!.id
+      if (!preloadId.isLocalMediaId() && !preloadId.startsWith("navidrome_") && !preloadId.startsWith("jellyfin_")) {
+        YTPlayerUtils.prefetchStream(preloadId, getEffectiveAudioQuality(), connectivityManager)
+      }
       player.setMediaItem(queue.preloadItem!!.toMediaItem())
       player.prepare()
         if (player.playWhenReady) {
@@ -4321,36 +4325,41 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
               }
             }
 
-            val dbSong = database.song(mediaId).firstOrNull()
-            // Use metadata of the item actually being resolved, not the global
-            // trackedMediaItem: ExoPlayer resolves N+1 while trackedMediaItem is
-            // still N, which used to search/addon-resolve the wrong song and cache
-            // its URL under N+1 (same audio repeated, metadata correct).
-            // Player getters must run on the application (main) thread.
-            val queueItem = runCatching {
-                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                    player.findNextMediaItemById(mediaId)
-                        ?: player.mediaItems.find { it.mediaId == mediaId }
-                }
-            }.getOrNull()
-            val queueMeta = queueItem?.metadata
-            val queueMediaMetadata = queueItem?.mediaMetadata
-            // Last resort only when it really is the same track.
-            val trackedMeta = trackedMediaItem?.takeIf { it.mediaId == mediaId }?.mediaMetadata
-            val knownTitle = dbSong?.song?.title
-                ?: queueMeta?.title?.takeIf { it.isNotBlank() }
-                ?: queueMediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
-                ?: trackedMeta?.title?.toString()
-            val knownArtist = dbSong?.artists?.joinToString { it.name }?.replace(" - Topic", "")
-                ?: queueMeta?.artists?.joinToString(", ") { it.name }?.takeIf { it.isNotBlank() }
-                ?: queueMediaMetadata?.artist?.toString()?.takeIf { it.isNotBlank() }
-                ?: trackedMeta?.artist?.toString()
-            val knownDuration = dbSong?.song?.duration?.let { if (it > 0) it * 1000L else null }
-                ?: queueMeta?.duration?.takeIf { it > 0 }?.times(1000L)
-                ?: trackedDurationMs.takeIf { trackedMediaItem?.mediaId == mediaId && it > 0 }
-
             val extStream =
               if (canUseAddon && hasEnabledAddons) {
+                val dbSong = database.song(mediaId).firstOrNull()
+                // Use metadata of the item actually being resolved, not the global
+                // trackedMediaItem: ExoPlayer resolves N+1 while trackedMediaItem is
+                // still N, which used to search/addon-resolve the wrong song and cache
+                // its URL under N+1 (same audio repeated, metadata correct).
+                // Player getters must run on the application (main) thread.
+                val queueItem =
+                  runCatching {
+                      kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        player.findNextMediaItemById(mediaId)
+                          ?: player.mediaItems.find { it.mediaId == mediaId }
+                      }
+                    }
+                    .getOrNull()
+                val queueMeta = queueItem?.metadata
+                val queueMediaMetadata = queueItem?.mediaMetadata
+                // Last resort only when it really is the same track.
+                val trackedMeta = trackedMediaItem?.takeIf { it.mediaId == mediaId }?.mediaMetadata
+                val knownTitle =
+                  dbSong?.song?.title
+                    ?: queueMeta?.title?.takeIf { it.isNotBlank() }
+                    ?: queueMediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() }
+                    ?: trackedMeta?.title?.toString()
+                val knownArtist =
+                  dbSong?.artists?.joinToString { it.name }?.replace(" - Topic", "")
+                    ?: queueMeta?.artists?.joinToString(", ") { it.name }?.takeIf { it.isNotBlank() }
+                    ?: queueMediaMetadata?.artist?.toString()?.takeIf { it.isNotBlank() }
+                    ?: trackedMeta?.artist?.toString()
+                val knownDuration =
+                  dbSong?.song?.duration?.let { if (it > 0) it * 1000L else null }
+                    ?: queueMeta?.duration?.takeIf { it > 0 }?.times(1000L)
+                    ?: trackedDurationMs.takeIf { trackedMediaItem?.mediaId == mediaId && it > 0 }
+
                 extensionManager.resolveStream(knownTitle, knownArtist, knownDuration, mediaId)
               } else null
             Timber.tag("MusicService").e("ADDON STREAM RESULT: url=${extStream?.url} format=${extStream?.format} quality=${extStream?.quality} audioQuality=${extStream?.audioQuality}")
@@ -5891,7 +5900,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     preloadJob?.cancel()
     preloadJob =
       scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-        kotlinx.coroutines.delay(8000L) // 8-second grace period before prefetching
+        kotlinx.coroutines.delay(2000L) // Short grace period before prefetching next tracks
         for (mediaId in upcomingMediaIds) {
           val isFullyDownloaded = downloadCache.getCachedSpans(mediaId).isNotEmpty()
           val effectivePreloadQuality = getEffectiveAudioQuality()

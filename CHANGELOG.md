@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.9] - 2026-12-13
+
+Playback responsiveness and changelog display fixes.
+
+### Improved
+- **Faster Tap-to-Playback:** Added in-flight stream resolution coalescing, a 5-minute hot stream cache, tap-time stream prefetching in `playQueue()`, skipped unnecessary DB/main-thread hops when audio addons are inactive, reduced next-track preload delay to 2s, and sped up InnerTubeX warm-up to 300ms.
+
+### Fixed
+- **What's New Dialog Changelog:** Fixed `isGenericReleaseBody()` and `fetchChangelogForVersion()` so GitHub Releases with auto-generated `Full Changelog` + `Downloads` bodies properly fall back to `CHANGELOG.md` instead of showing only the Maintainer section.
+
+### Changed
+- **Version Bump:** Bumped version to `0.3.9` (`versionCode = 12`).
+
+---
+
 ## [0.3.8] - 2026-12-13
 
 Hotfix release improving the App Updates & Changelog screens and refining Automatic Backups & Storage settings.
