@@ -24,11 +24,11 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 ## Download & Installation
 
 <p align="center">
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.7-universal.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.8-universal.apk">
     <img src="https://img.shields.io/badge/Direct_Download-Universal_APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download Universal APK" />
   </a>
   &nbsp;&nbsp;
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.7-arm64.apk">
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/nekomusic-v0.3.8-arm64.apk">
     <img src="https://img.shields.io/badge/Direct_Download-ARM64_APK-blue?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download ARM64 APK" />
   </a>
   &nbsp;&nbsp;

@@ -1478,14 +1478,14 @@ suspend fun fetchReleaseHistory(): List<CategorizedReleaseNotes> =
     byVersion.values.toList()
   }
 
-private fun isGenericReleaseBody(body: String): Boolean {
+internal fun isGenericReleaseBody(body: String): Boolean {
   val trimmed = body.trim()
   if (trimmed.isBlank()) return true
   return trimmed.contains("See the commit history", ignoreCase = true) ||
     trimmed.contains("CHANGELOG.md for details", ignoreCase = true)
 }
 
-private fun fetchChangelogFromRepoMarkdown(tag: String): Pair<String?, List<ChangelogSection>> {
+internal fun fetchChangelogFromRepoMarkdown(tag: String): Pair<String?, List<ChangelogSection>> {
   val refsToTry = listOf(tag, "main").distinct()
   for (ref in refsToTry) {
     try {

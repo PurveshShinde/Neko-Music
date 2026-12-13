@@ -352,7 +352,7 @@ fun StorageSettings(
                 }
               Text(
                 text =
-                  "$folderDisplay\nUsed for music downloads (download/) and automatic backups (autobackup/)"
+                  "$folderDisplay\nUsed for music downloads (downloads/) and automatic backups (autobackup/)"
               )
             },
             onClick = { launchExportPicker() }

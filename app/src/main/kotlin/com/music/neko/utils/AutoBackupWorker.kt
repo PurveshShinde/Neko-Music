@@ -70,7 +70,7 @@ object AutoBackupScheduler {
   const val UNIQUE_IMMEDIATE_WORK_NAME = "neko_auto_backup_now"
 
   fun schedulePeriodic(context: Context, frequencyHours: Int) {
-    val clampedHours = AutoBackupFrequency.fromHours(frequencyHours).hours.toLong()
+    val clampedHours = frequencyHours.coerceAtLeast(1).toLong()
     val constraints = Constraints.Builder().setRequiresStorageNotLow(true).build()
     val request =
       PeriodicWorkRequestBuilder<AutoBackupWorker>(clampedHours, TimeUnit.HOURS)

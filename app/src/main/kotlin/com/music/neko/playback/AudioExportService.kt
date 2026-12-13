@@ -296,8 +296,8 @@ class AudioExportService : Service() {
       val rootDir =
         DocumentFile.fromTreeUri(this, uri) ?: error("Export directory unavailable")
       val destinationDir =
-        rootDir.findFile("download")?.takeIf { it.isDirectory }
-          ?: rootDir.createDirectory("download")
+        rootDir.findFile("downloads")?.takeIf { it.isDirectory }
+          ?: rootDir.createDirectory("downloads")
           ?: rootDir
       val outputFile =
         destinationDir.createFile("audio/mpeg", "$safeTitle.mp3")

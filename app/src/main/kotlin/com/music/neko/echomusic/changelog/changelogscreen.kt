@@ -194,18 +194,50 @@ fun ChangelogScreen(
               showingCached = false
             }
           } else {
-            Log.e("ChangelogScreen", "HTTP Error ${connection.responseCode} for $tag")
-            withContext(Dispatchers.Main) {
-              hasError = true
-              isLoading = false
+            val (repoDesc, rawSections) =
+              neko.music.app.echomusic.updater.fetchChangelogFromRepoMarkdown(tag)
+            val repoSections = rawSections.map { ChangelogSection(it.title, it.items) }
+            if (repoDesc != null || repoSections.isNotEmpty()) {
+              saveChangelogToCache(context, tag, repoSections, null, repoDesc, null)
+              withContext(Dispatchers.Main) {
+                changelogSections = repoSections
+                updateImage = null
+                updateDescription = repoDesc?.takeIf { it.isNotBlank() }
+                updateWarning = null
+                isLoading = false
+                hasError = false
+                showingCached = false
+              }
+            } else {
+              Log.e("ChangelogScreen", "HTTP Error ${connection.responseCode} for $tag")
+              withContext(Dispatchers.Main) {
+                hasError = true
+                isLoading = false
+              }
             }
           }
         }
       } catch (e: Exception) {
-        Log.e("ChangelogScreen", "Error fetching changelog: ${e.message}")
-        withContext(Dispatchers.Main) {
-          hasError = true
-          isLoading = false
+        val (repoDesc, rawSections) =
+          neko.music.app.echomusic.updater.fetchChangelogFromRepoMarkdown(tag)
+        val repoSections = rawSections.map { ChangelogSection(it.title, it.items) }
+        if (repoDesc != null || repoSections.isNotEmpty()) {
+          saveChangelogToCache(context, tag, repoSections, null, repoDesc, null)
+          withContext(Dispatchers.Main) {
+            changelogSections = repoSections
+            updateImage = null
+            updateDescription = repoDesc?.takeIf { it.isNotBlank() }
+            updateWarning = null
+            isLoading = false
+            hasError = false
+            showingCached = false
+          }
+        } else {
+          Log.e("ChangelogScreen", "Error fetching changelog: ${e.message}")
+          withContext(Dispatchers.Main) {
+            hasError = true
+            isLoading = false
+          }
         }
       }
     }

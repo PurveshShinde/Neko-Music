@@ -301,7 +301,7 @@ internal constructor(
     const val SETTINGS_FILENAME = "settings.preferences_pb"
     const val MAX_RETAINED_AUTO_BACKUPS = 4
     const val AUTO_BACKUP_SUBFOLDER = "autobackup"
-    const val DOWNLOAD_SUBFOLDER = "download"
+    const val DOWNLOAD_SUBFOLDER = "downloads"
     private const val MIN_FREE_SPACE_BYTES = 512L * 1024L
 
     fun ensureStorageSubfolders(context: Context, treeUri: Uri): DocumentFile {

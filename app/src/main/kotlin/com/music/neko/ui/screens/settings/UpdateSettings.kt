@@ -124,7 +124,22 @@ fun UpdateSettings(
             java.net.URL(neko.music.app.config.NekoUpdateConfig.LATEST_RELEASE_API_URL)
           val json = url.openStream().bufferedReader().use { it.readText() }
           val targetRelease = JSONObject(json)
-          releaseNotes = targetRelease.optString("body")
+          val rawBody = targetRelease.optString("body", "")
+          val latestTag = targetRelease.optString("tag_name", BuildConfig.VERSION_NAME)
+          if (neko.music.app.echomusic.updater.isGenericReleaseBody(rawBody)) {
+            val (repoDesc, repoSections) =
+              neko.music.app.echomusic.updater.fetchChangelogFromRepoMarkdown(latestTag)
+            releaseNotes =
+              buildString {
+                if (!repoDesc.isNullOrBlank()) appendLine(repoDesc)
+                repoSections.forEach { section ->
+                  if (section.title.isNotBlank()) appendLine("### ${section.title}")
+                  section.items.forEach { item -> appendLine("- $item") }
+                }
+              }.trim().ifBlank { null }
+          } else {
+            releaseNotes = rawBody
+          }
           releaseDownloadAssets =
             neko.music.app.echomusic.updater.parseReleaseDownloadAssets(
               targetRelease.optJSONArray("assets")
@@ -132,6 +147,20 @@ fun UpdateSettings(
           latestReleaseHtmlUrl = targetRelease.optString("html_url", "")
         } catch (e: Exception) {
           e.printStackTrace()
+        }
+        if (releaseNotes.isNullOrBlank()) {
+          val (repoDesc, repoSections) =
+            neko.music.app.echomusic.updater.fetchChangelogFromRepoMarkdown(
+              "v${BuildConfig.VERSION_NAME}"
+            )
+          releaseNotes =
+            buildString {
+              if (!repoDesc.isNullOrBlank()) appendLine(repoDesc)
+              repoSections.forEach { section ->
+                if (section.title.isNotBlank()) appendLine("### ${section.title}")
+                section.items.forEach { item -> appendLine("- $item") }
+              }
+            }.trim().ifBlank { null }
         }
       }
     }
@@ -202,11 +231,32 @@ fun UpdateSettings(
                         updateApkUrl = apkUrl
                         releaseDownloadAssets = downloadAssets
                         showUpdateDialog = true
+                      } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            "You are on the latest version (${BuildConfig.VERSION_NAME})",
+                            android.widget.Toast.LENGTH_SHORT
+                          )
+                          .show()
                       }
                     },
-                    onError = {}
+                    onError = {
+                      android.widget.Toast.makeText(
+                          context,
+                          "Unable to check for updates",
+                          android.widget.Toast.LENGTH_SHORT
+                        )
+                        .show()
+                    }
                   )
                 }
+              } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "You are on the latest version (${BuildConfig.VERSION_NAME})",
+                    android.widget.Toast.LENGTH_SHORT
+                  )
+                  .show()
               }
             }
           )
@@ -245,12 +295,7 @@ fun UpdateSettings(
             )
           }
 
-          val hasMobileDownloads =
-            releaseDownloadAssets.isNotEmpty() || latestReleaseHtmlUrl.isNotBlank()
-          val visibleSections =
-            effectiveSections.filterNot {
-              hasMobileDownloads && it.title.equals("Downloads", ignoreCase = true)
-            }
+          val visibleSections = effectiveSections
 
           if (visibleSections.isNotEmpty()) {
             visibleSections.forEachIndexed { sectionIndex, section ->
@@ -296,14 +341,6 @@ fun UpdateSettings(
               text = parseSimpleMarkdown(notes, MaterialTheme.colorScheme.primary),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-
-          if (hasMobileDownloads) {
-            neko.music.app.echomusic.updater.MobileReleaseDownloadsSection(
-              assets = releaseDownloadAssets,
-              releaseUrl = latestReleaseHtmlUrl,
-              modifier = Modifier.padding(top = 12.dp),
             )
           }
         }

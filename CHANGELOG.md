@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.3.8] - 2026-12-13
+
+Hotfix release improving the App Updates & Changelog screens and refining Automatic Backups & Storage settings.
+
+### Added
+- **Custom Backup Frequency:** Added a custom interval option (in hours) for Automatic Backups alongside 12-hour, 24-hour, and 7-day presets.
+
+### Fixed
+- **App Updates & Changelog Screens:** Fixed the Settings App Updates **What's New** section and `ChangelogScreen` to fall back to `CHANGELOG.md` when GitHub Release notes are empty or `changelog.json` is unavailable, removed redundant download buttons from the Settings **What's New** card, and added a toast notification when tapping System Update while already on the latest version.
+
+### Changed
+- **Storage Subfolder & Backup UI:** Renamed the music export/download subfolder to `downloads/`, removed the Backup Status & Retention row, and bumped version to `0.3.8` (`versionCode = 11`).
+
+---
+
 ## [0.3.7] - 2026-12-13
 
 Introduces Automatic Backups (Beta) referenced from Mihon's backup system, critical liked-songs synchronization protection, and updated documentation.

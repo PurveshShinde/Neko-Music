@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
@@ -248,12 +251,13 @@ fun BackupAndRestore(
 
           Spacer(modifier = Modifier.height(16.dp))
 
-          val currentFrequency = AutoBackupFrequency.fromHours(autoBackupFrequencyHours)
           val frequencyLabel =
-            when (currentFrequency) {
-              AutoBackupFrequency.EVERY_12_HOURS -> "Every 12 hours"
-              AutoBackupFrequency.EVERY_24_HOURS -> "Every 24 hours"
-              AutoBackupFrequency.EVERY_7_DAYS -> "Every 7 days"
+            when (autoBackupFrequencyHours) {
+              AutoBackupFrequency.EVERY_12_HOURS.hours -> "Every 12 hours"
+              AutoBackupFrequency.EVERY_24_HOURS.hours -> "Every 24 hours"
+              AutoBackupFrequency.EVERY_7_DAYS.hours -> "Every 7 days"
+              1 -> "Every 1 hour"
+              else -> "Every $autoBackupFrequencyHours hours"
             }
           val directoryLabel =
             if (autoBackupDirectoryUri.isBlank()) {
@@ -263,28 +267,6 @@ fun BackupAndRestore(
                   DocumentFile.fromTreeUri(context, Uri.parse(autoBackupDirectoryUri))?.name
                 }
                 .getOrNull() ?: autoBackupDirectoryUri
-            }
-          val timestampFormatter = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm") }
-          val lastBackupText =
-            if (lastAutoBackupTimestamp > 0L) {
-              LocalDateTime.ofInstant(
-                  Instant.ofEpochMilli(lastAutoBackupTimestamp),
-                  ZoneId.systemDefault()
-                )
-                .format(timestampFormatter)
-            } else {
-              "Never"
-            }
-          val nextBackupText =
-            when {
-              !autoBackupEnabled -> "Disabled"
-              nextScheduledBackupMillis != null ->
-                LocalDateTime.ofInstant(
-                    Instant.ofEpochMilli(nextScheduledBackupMillis!!),
-                    ZoneId.systemDefault()
-                  )
-                  .format(timestampFormatter)
-              else -> "Scheduled ($frequencyLabel)"
             }
 
           Material3SettingsGroup(
@@ -329,24 +311,6 @@ fun BackupAndRestore(
                   description = { Text(directoryLabel) },
                   icon = painterResource(R.drawable.folder_managed),
                   onClick = { autoBackupDirLauncher.launchSafely(null, context) }
-                ),
-                Material3SettingsItem(
-                  title = { Text("Backup Status & Retention") },
-                  description = {
-                    val statusLines = buildString {
-                      append("Last backup: $lastBackupText\n")
-                      append("Next scheduled: $nextBackupText\n")
-                      append("Retention: Max 4 automatic backups (manual backups preserved)")
-                      if (lastAutoBackupError.isNotBlank()) {
-                        append("\nLast error: $lastAutoBackupError")
-                      }
-                      append(
-                        "\nNote: Backups use WorkManager and may run later due to Android battery optimization."
-                      )
-                    }
-                    Text(statusLines)
-                  },
-                  icon = painterResource(R.drawable.info)
                 ),
                 Material3SettingsItem(
                   title = { Text("Back up now") },
@@ -547,25 +511,32 @@ fun BackupAndRestore(
   )
 
   if (showFrequencyDialog) {
-    val options =
+    val presetHours =
       listOf(
-        AutoBackupFrequency.EVERY_12_HOURS to "Every 12 hours",
-        AutoBackupFrequency.EVERY_24_HOURS to "Every 24 hours",
-        AutoBackupFrequency.EVERY_7_DAYS to "Every 7 days",
+        AutoBackupFrequency.EVERY_12_HOURS.hours to "Every 12 hours",
+        AutoBackupFrequency.EVERY_24_HOURS.hours to "Every 24 hours",
+        AutoBackupFrequency.EVERY_7_DAYS.hours to "Every 7 days",
       )
+    val isPreset = presetHours.any { it.first == autoBackupFrequencyHours }
+    var customSelected by remember(showFrequencyDialog) { mutableStateOf(!isPreset) }
+    var customHoursInput by
+      remember(showFrequencyDialog) {
+        mutableStateOf(if (!isPreset) autoBackupFrequencyHours.toString() else "6")
+      }
+
     AlertDialog(
       onDismissRequest = { showFrequencyDialog = false },
       title = { Text("Backup Frequency") },
       text = {
         Column {
-          options.forEach { (freq, label) ->
+          presetHours.forEach { (hours, label) ->
             Row(
               modifier =
                 Modifier.fillMaxWidth()
                   .clickable {
-                    autoBackupFrequencyHours = freq.hours
+                    autoBackupFrequencyHours = hours
                     if (autoBackupEnabled) {
-                      AutoBackupScheduler.schedulePeriodic(context, freq.hours)
+                      AutoBackupScheduler.schedulePeriodic(context, hours)
                     }
                     showFrequencyDialog = false
                   }
@@ -573,11 +544,11 @@ fun BackupAndRestore(
               verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
               RadioButton(
-                selected = autoBackupFrequencyHours == freq.hours,
+                selected = !customSelected && autoBackupFrequencyHours == hours,
                 onClick = {
-                  autoBackupFrequencyHours = freq.hours
+                  autoBackupFrequencyHours = hours
                   if (autoBackupEnabled) {
-                    AutoBackupScheduler.schedulePeriodic(context, freq.hours)
+                    AutoBackupScheduler.schedulePeriodic(context, hours)
                   }
                   showFrequencyDialog = false
                 },
@@ -586,9 +557,59 @@ fun BackupAndRestore(
               Text(label, style = MaterialTheme.typography.bodyLarge)
             }
           }
+
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clickable { customSelected = true }
+                .padding(vertical = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+          ) {
+            RadioButton(
+              selected = customSelected,
+              onClick = { customSelected = true },
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Custom (hours)", style = MaterialTheme.typography.bodyLarge)
+          }
+
+          if (customSelected) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+              value = customHoursInput,
+              onValueChange = { value ->
+                customHoursInput = value.filter { it.isDigit() }.take(4)
+              },
+              label = { Text("Interval in hours (min 1)") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
         }
       },
       confirmButton = {
+        if (customSelected) {
+          TextButton(
+            onClick = {
+              val parsed = customHoursInput.toIntOrNull()?.coerceAtLeast(1)
+              if (parsed != null) {
+                autoBackupFrequencyHours = parsed
+                if (autoBackupEnabled) {
+                  AutoBackupScheduler.schedulePeriodic(context, parsed)
+                }
+                showFrequencyDialog = false
+              } else {
+                Toast.makeText(context, "Enter a valid number of hours (>= 1)", Toast.LENGTH_SHORT)
+                  .show()
+              }
+            }
+          ) {
+            Text("Apply")
+          }
+        }
+      },
+      dismissButton = {
         TextButton(onClick = { showFrequencyDialog = false }) { Text("Cancel") }
       },
     )
