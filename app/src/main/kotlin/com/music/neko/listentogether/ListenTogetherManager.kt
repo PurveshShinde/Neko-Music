@@ -192,31 +192,38 @@ constructor(
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         try {
-          if (isSyncing || !canControlMusic || !isInRoom) return
+          if (!canControlMusic || !isInRoom) return
           if (mediaItem == null) return
 
           val connection = playerConnection ?: return
+          if (connection.allowInternalSync) return
           val player = connection.player
 
           val trackId = mediaItem.mediaId
           if (trackId == lastSyncedTrackId) return
 
-          lastSyncedTrackId = trackId
+          val metadata =
+            player.currentMetadata?.takeIf { it.id == trackId }
+              ?: mediaItem.metadata
+              ?: run {
+                Timber.tag(TAG)
+                  .w("Host: metadata unavailable during onMediaItemTransition for $trackId")
+                return
+              }
 
+          lastSyncedTrackId = trackId
           lastSyncedIsPlaying = false
 
-          player.currentMetadata?.let { metadata ->
-            Timber.tag(TAG).d("Host sending track change: ${metadata.title}")
-            sendTrackChange(metadata)
+          Timber.tag(TAG).d("Host sending track change: ${metadata.title}")
+          sendTrackChange(metadata)
 
-            val isPlaying = player.playWhenReady
-            if (isPlaying) {
-              Timber.tag(TAG).d("Host is playing during track change, sending PLAY")
-              lastSyncedIsPlaying = true
-              val position = player.currentPosition
-              sendPlaybackActionWithSync {
-                client.sendPlaybackAction(PlaybackActions.PLAY, position = position)
-              }
+          val isPlaying = player.playWhenReady
+          if (isPlaying) {
+            Timber.tag(TAG).d("Host is playing during track change, sending PLAY")
+            lastSyncedIsPlaying = true
+            val position = player.currentPosition
+            sendPlaybackActionWithSync {
+              client.sendPlaybackAction(PlaybackActions.PLAY, position = position)
             }
           }
         } catch (e: Exception) {
@@ -481,7 +488,7 @@ constructor(
       }
       is ListenTogetherEvent.PlaybackSync -> {
         Timber.tag(TAG).d("PlaybackSync received: ${event.action.action}")
-        if (isSyncing) return
+        if (!isGuestPlaybackRestricted) return
         handlePlaybackSync(event.action)
       }
       is ListenTogetherEvent.UserJoined -> {
@@ -1169,6 +1176,7 @@ constructor(
     }
 
     bufferingTrackId = currentTrack.id
+    bufferCompleteReceivedForTrack = null
     val generation = ++currentTrackGeneration
 
     scope.launch(Dispatchers.Main) {
@@ -1215,6 +1223,7 @@ constructor(
           player.setMediaItems(listOf(item), 0, position)
         }
 
+        player.prepare()
         connection.seekTo(position)
 
         try {
@@ -1276,6 +1285,7 @@ constructor(
     Timber.tag(TAG).d("syncToTrack: ${track.title}, play: $shouldPlay, pos: $position")
 
     bufferingTrackId = track.id
+    bufferCompleteReceivedForTrack = null
     val generation = currentTrackGeneration
 
     activeSyncJob?.cancel()

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.0] - 2026-12-14
+
+Major stability, playback, and synchronization update consolidating all improvements since v0.2.7.
+
+### Added
+- **Automatic Backups (Stable):** Scheduled `.backup` generation inspired by Mihon's backup architecture, featuring 12-hour, 24-hour, 7-day, and custom interval WorkManager scheduling, atomic staging with archive validation, rolling 4-file retention, and unified Storage Folder support (`autobackup/` and `downloads/`).
+
+### Improved
+- **Enhanced Music Experience:** Accelerated tap-to-playback responsiveness with in-flight stream resolution coalescing, a 5-minute hot stream cache, tap-time stream prefetching, and reduced next-track preload latency.
+- **Enhanced Listen Together:** Improved host-to-guest playback synchronization so track changes, queue transitions, and playback states propagate reliably to all room participants.
+
+### Fixed
+- **Minor Bug Fixes & Sync Reliability:** Protected local liked songs and saved playlists against empty or failed remote sync responses, ensured deterministic liked-song and playlist ordering, and fixed the in-app updater and *What's New* dialogs to display full release changelogs.
+
+### Changed
+- **Version Bump:** Bumped version to `0.4.0` (`versionCode = 13`).
+
+---
+
 ## [0.3.9] - 2026-12-13
 
 Playback responsiveness and changelog display fixes.

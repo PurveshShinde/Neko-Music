@@ -179,18 +179,34 @@ internal constructor(
 
     val existingNames = targetDir.listFiles()?.map { it.name }?.toSet().orEmpty()
     val fileName = buildAutoBackupFileName(nowMillis, existingNames)
+    val stagingFile = File(targetDir, ".$fileName.tmp")
     val destFile = File(targetDir, fileName)
 
-    tempFile.inputStream().use { input ->
-      destFile.outputStream().use { output ->
-        input.copyTo(output)
-        output.fd.sync()
+    try {
+      tempFile.inputStream().use { input ->
+        stagingFile.outputStream().use { output ->
+          input.copyTo(output)
+          output.fd.sync()
+        }
       }
-    }
 
-    if (!destFile.exists() || destFile.length() != tempFile.length()) {
-      destFile.delete()
-      throw IOException("Backup persistence verification failed for $fileName")
+      if (!stagingFile.exists() || stagingFile.length() != tempFile.length()) {
+        throw IOException("Backup staging verification failed for $fileName")
+      }
+
+      if (!stagingFile.renameTo(destFile)) {
+        stagingFile.copyTo(destFile, overwrite = true)
+        stagingFile.delete()
+      }
+
+      if (!destFile.exists() || destFile.length() != tempFile.length()) {
+        destFile.delete()
+        throw IOException("Backup persistence verification failed for $fileName")
+      }
+    } finally {
+      if (stagingFile.exists()) {
+        stagingFile.delete()
+      }
     }
 
     enforceLocalRetention(targetDir)
@@ -243,6 +259,10 @@ internal constructor(
     val createdDoc =
       autoBackupDoc.createFile("application/octet-stream", fileName)
         ?: throw IOException("Failed to create backup file in selected folder")
+
+    if (createdDoc.name != fileName) {
+      runCatching { createdDoc.renameTo(fileName) }
+    }
 
     try {
       resolver.openOutputStream(createdDoc.uri)?.use { output ->

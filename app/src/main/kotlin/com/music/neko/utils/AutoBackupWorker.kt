@@ -1,6 +1,7 @@
 package neko.music.app.utils
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -75,6 +76,7 @@ object AutoBackupScheduler {
     val request =
       PeriodicWorkRequestBuilder<AutoBackupWorker>(clampedHours, TimeUnit.HOURS)
         .setConstraints(constraints)
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
         .build()
 
     WorkManager.getInstance(context)
@@ -96,14 +98,18 @@ object AutoBackupScheduler {
   }
 
   suspend fun syncFromPreferences(context: Context) {
-    val prefs = context.dataStore.data.first()
-    val enabled = prefs[AutoBackupEnabledKey] ?: false
-    if (enabled) {
-      val frequencyHours =
-        prefs[AutoBackupFrequencyHoursKey] ?: AutoBackupFrequency.EVERY_24_HOURS.hours
-      schedulePeriodic(context, frequencyHours)
-    } else {
-      cancel(context)
+    runCatching {
+      val prefs = context.dataStore.data.first()
+      val enabled = prefs[AutoBackupEnabledKey] ?: false
+      if (enabled) {
+        val frequencyHours =
+          prefs[AutoBackupFrequencyHoursKey] ?: AutoBackupFrequency.EVERY_24_HOURS.hours
+        schedulePeriodic(context, frequencyHours)
+      } else {
+        cancel(context)
+      }
+    }.onFailure { e ->
+      Timber.tag("AutoBackupScheduler").w(e, "Failed to sync auto-backup schedule")
     }
   }
 
