@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+### Upcoming Changes
+- **Library Scroll Restoration:** Eliminated Frame-1 DataStore preference fallback flashes via an in-memory preference cache and hoisted `LibraryScreen` / `LibraryMixScreen` preferences into `LibraryMixViewModel`, preserving exact scroll positions when returning from detail screens.
+
+---
+
 ## [0.4.0] - 2026-12-14
 
 Major stability, playback, and synchronization update consolidating all improvements since v0.2.7.

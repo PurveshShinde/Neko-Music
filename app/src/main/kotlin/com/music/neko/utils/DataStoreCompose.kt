@@ -8,10 +8,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import neko.music.app.extensions.toEnum
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import neko.music.app.extensions.toEnum
+
+@PublishedApi internal val preferenceMemoryCache = ConcurrentHashMap<Preferences.Key<*>, Any>()
 
 @Composable
 fun <T> rememberPreference(
@@ -20,6 +23,21 @@ fun <T> rememberPreference(
 ): MutableState<T> {
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
+
+  val initialValue =
+    remember(key, defaultValue) {
+      val cached = preferenceMemoryCache[key]
+      if (
+        cached != null &&
+          defaultValue != null &&
+          ((defaultValue is Set<*> && cached is Set<*>) || cached::class == defaultValue::class)
+      ) {
+        @Suppress("UNCHECKED_CAST")
+        cached as T
+      } else {
+        defaultValue
+      }
+    }
 
   val state =
     remember(key) {
@@ -31,26 +49,38 @@ fun <T> rememberPreference(
               } catch (e: Exception) {
                 null
               }
-            if (
-              value != null &&
-                defaultValue != null &&
-                (defaultValue !is Set<*>) &&
-                value::class != defaultValue::class
-            ) {
-              defaultValue
+            val resolved =
+              if (
+                value != null &&
+                  defaultValue != null &&
+                  (defaultValue !is Set<*>) &&
+                  value::class != defaultValue::class
+              ) {
+                defaultValue
+              } else {
+                (value ?: defaultValue) as T
+              }
+            if (resolved != null) {
+              preferenceMemoryCache[key] = resolved
             } else {
-              (value ?: defaultValue) as T
+              preferenceMemoryCache.remove(key)
             }
+            resolved
           }
           .distinctUntilChanged()
       }
-      .collectAsState(initial = defaultValue)
+      .collectAsState(initial = initialValue)
 
   return remember(key) {
     object : MutableState<T> {
       override var value: T
         get() = state.value
         set(value) {
+          if (value != null) {
+            preferenceMemoryCache[key] = value
+          } else {
+            preferenceMemoryCache.remove(key)
+          }
           coroutineScope.launch { context.dataStore.edit { it[key] = value } }
         }
 
@@ -69,6 +99,11 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
 
+  val initialValue =
+    remember(key, defaultValue) {
+      (preferenceMemoryCache[key] as? String).toEnum(defaultValue = defaultValue)
+    }
+
   val state =
     remember(key) {
         context.dataStore.data
@@ -79,19 +114,21 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
               } catch (e: Exception) {
                 null
               }
-            (if (value != null && value !is String) null else value as String?).toEnum(
-              defaultValue = defaultValue
-            )
+            val raw = if (value != null && value !is String) null else value as String?
+            val resolved = raw.toEnum(defaultValue = defaultValue)
+            preferenceMemoryCache[key] = resolved.name
+            resolved
           }
           .distinctUntilChanged()
       }
-      .collectAsState(initial = defaultValue)
+      .collectAsState(initial = initialValue)
 
   return remember(key) {
     object : MutableState<T> {
       override var value: T
         get() = state.value
         set(value) {
+          preferenceMemoryCache[key] = value.name
           coroutineScope.launch { context.dataStore.edit { it[key] = value.name } }
         }
 

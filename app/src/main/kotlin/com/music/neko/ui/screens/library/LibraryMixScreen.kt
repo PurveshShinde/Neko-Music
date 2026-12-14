@@ -106,14 +106,16 @@ fun LibraryMixScreen(
   val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
   val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
-  var viewType by rememberEnumPreference(AlbumViewTypeKey, LibraryViewType.GRID)
-  val (sortType, onSortTypeChange) = rememberEnumPreference(MixSortTypeKey, MixSortType.CREATE_DATE)
-  val (sortDescending, onSortDescendingChange) = rememberPreference(MixSortDescendingKey, true)
-  val gridItemSize by rememberEnumPreference(GridItemsSizeKey, GridItemSize.BIG)
+  val mixPrefs by viewModel.mixPreferences.collectAsState()
+  val viewType = mixPrefs.viewType
+  val sortType = mixPrefs.sortType
+  val onSortTypeChange: (MixSortType) -> Unit = viewModel::setSortType
+  val sortDescending = mixPrefs.sortDescending
+  val onSortDescendingChange: (Boolean) -> Unit = viewModel::setSortDescending
+  val gridItemSize = mixPrefs.gridItemSize
+  val ytmSync = mixPrefs.ytmSync
 
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
-
-  val topSize by viewModel.topValue.collectAsState(initial = 50)
+  val topSize = mixPrefs.topSize
   val likedPlaylist =
     Playlist(
       playlist =
@@ -163,12 +165,12 @@ fun LibraryMixScreen(
       songThumbnails = emptyList(),
     )
 
-  val (showLiked) = rememberPreference(ShowLikedPlaylistKey, true)
-  val (showDownloaded) = rememberPreference(ShowDownloadedPlaylistKey, true)
-  val (showExported) = rememberPreference(ShowExportedPlaylistKey, true)
-  val (showTop) = rememberPreference(ShowTopPlaylistKey, true)
-  val (showBottom) = rememberPreference(ShowBottomPlaylistKey, true)
-  val (showCached) = rememberPreference(ShowCachedPlaylistKey, true)
+  val showLiked = mixPrefs.showLiked
+  val showDownloaded = mixPrefs.showDownloaded
+  val showExported = mixPrefs.showExported
+  val showTop = mixPrefs.showTop
+  val showBottom = mixPrefs.showBottom
+  val showCached = mixPrefs.showCached
 
   val albums = viewModel.albums.collectAsState()
   val artist = viewModel.artists.collectAsState()

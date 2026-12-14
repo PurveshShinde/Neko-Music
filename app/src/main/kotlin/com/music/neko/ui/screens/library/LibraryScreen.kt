@@ -89,7 +89,8 @@ fun LibraryScreen(
   val hasPodcasts by mixViewModel.hasPodcasts.collectAsState()
   val hasLocalSongs by mixViewModel.hasLocalSongs.collectAsState()
 
-  var filterType by rememberEnumPreference(ChipSortTypeKey, LibraryFilter.LIBRARY)
+  val mixPrefs by mixViewModel.mixPreferences.collectAsState()
+  val filterType = mixPrefs.filterType
   var selectedSourceTab by rememberSaveable {
     mutableStateOf(
       if (filterType == LibraryFilter.SPOTIFY) LibrarySourceTab.SPOTIFY else LibrarySourceTab.IN_APP
@@ -104,7 +105,7 @@ fun LibraryScreen(
   LaunchedEffect(filterType) {
     if (filterType == LibraryFilter.SPOTIFY) {
       selectedSourceTab = LibrarySourceTab.SPOTIFY
-      filterType = LibraryFilter.LIBRARY
+      mixViewModel.setFilterType(LibraryFilter.LIBRARY)
     }
   }
 
@@ -142,7 +143,7 @@ fun LibraryScreen(
     enabled = filterType != LibraryFilter.LIBRARY || selectedSourceTab == LibrarySourceTab.SPOTIFY
   ) {
     if (filterType != LibraryFilter.LIBRARY) {
-      filterType = LibraryFilter.LIBRARY
+      mixViewModel.setFilterType(LibraryFilter.LIBRARY)
     } else {
       selectedSourceTab = LibrarySourceTab.IN_APP
     }
@@ -187,14 +188,15 @@ fun LibraryScreen(
           onValueUpdate = {
             if (selectedSourceTab == LibrarySourceTab.SPOTIFY) {
               selectedSourceTab = LibrarySourceTab.IN_APP
-              filterType = it
+              mixViewModel.setFilterType(it)
             } else {
-              filterType =
+              mixViewModel.setFilterType(
                 if (filterType == it) {
                   LibraryFilter.LIBRARY
                 } else {
                   it
                 }
+              )
             }
           },
             modifier = Modifier.weight(1f),
@@ -284,21 +286,21 @@ fun LibraryScreen(
         }
         LibraryFilter.PLAYLISTS -> LibraryPlaylistsScreen(navController, filterContent)
         LibraryFilter.SONGS ->
-          LibrarySongsScreen(navController, { filterType = LibraryFilter.LIBRARY })
+          LibrarySongsScreen(navController, { mixViewModel.setFilterType(LibraryFilter.LIBRARY) })
         LibraryFilter.ALBUMS ->
-          LibraryAlbumsScreen(navController, { filterType = LibraryFilter.LIBRARY })
+          LibraryAlbumsScreen(navController, { mixViewModel.setFilterType(LibraryFilter.LIBRARY) })
         LibraryFilter.ARTISTS ->
-          LibraryArtistsScreen(navController, { filterType = LibraryFilter.LIBRARY })
+          LibraryArtistsScreen(navController, { mixViewModel.setFilterType(LibraryFilter.LIBRARY) })
         LibraryFilter.LOCAL ->
           LocalSongScreen(
             navController = navController,
-            onBack = { filterType = LibraryFilter.LIBRARY },
+            onBack = { mixViewModel.setFilterType(LibraryFilter.LIBRARY) },
             isEmbedded = true,
             filterContent = filterContent,
           )
         LibraryFilter.SPOTIFY -> Unit
         LibraryFilter.PODCASTS ->
-          LibraryPodcastsScreen(navController, { filterType = LibraryFilter.LIBRARY })
+          LibraryPodcastsScreen(navController, { mixViewModel.setFilterType(LibraryFilter.LIBRARY) })
       }
 
       val bottomPadding = with(density) { currentInsets.getBottom(density).toDp() }

@@ -5,6 +5,7 @@ package neko.music.app.viewmodels
 import android.content.Context
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,7 @@ import neko.music.app.constants.AlbumFilterKey
 import neko.music.app.constants.AlbumSortDescendingKey
 import neko.music.app.constants.AlbumSortType
 import neko.music.app.constants.AlbumSortTypeKey
+import neko.music.app.constants.AlbumViewTypeKey
 import neko.music.app.constants.ArtistFilter
 import neko.music.app.constants.ArtistFilterKey
 import neko.music.app.constants.ArtistSongSortDescendingKey
@@ -31,20 +33,34 @@ import neko.music.app.constants.ArtistSongSortTypeKey
 import neko.music.app.constants.ArtistSortDescendingKey
 import neko.music.app.constants.ArtistSortType
 import neko.music.app.constants.ArtistSortTypeKey
+import neko.music.app.constants.ChipSortTypeKey
 import neko.music.app.constants.ExportedSongIdsKey
+import neko.music.app.constants.GridItemSize
+import neko.music.app.constants.GridItemsSizeKey
 import neko.music.app.constants.HideExplicitKey
 import neko.music.app.constants.HideVideoSongsKey
 import neko.music.app.constants.HideYoutubeShortsKey
 import neko.music.app.constants.LibraryFilter
+import neko.music.app.constants.LibraryViewType
+import neko.music.app.constants.MixSortDescendingKey
+import neko.music.app.constants.MixSortType
+import neko.music.app.constants.MixSortTypeKey
 import neko.music.app.constants.PlaylistSortDescendingKey
 import neko.music.app.constants.PlaylistSortType
 import neko.music.app.constants.PlaylistSortTypeKey
+import neko.music.app.constants.ShowBottomPlaylistKey
+import neko.music.app.constants.ShowCachedPlaylistKey
+import neko.music.app.constants.ShowDownloadedPlaylistKey
+import neko.music.app.constants.ShowExportedPlaylistKey
+import neko.music.app.constants.ShowLikedPlaylistKey
+import neko.music.app.constants.ShowTopPlaylistKey
 import neko.music.app.constants.SongFilter
 import neko.music.app.constants.SongFilterKey
 import neko.music.app.constants.SongSortDescendingKey
 import neko.music.app.constants.SongSortType
 import neko.music.app.constants.SongSortTypeKey
 import neko.music.app.constants.TopSize
+import neko.music.app.constants.YtmSyncKey
 import neko.music.app.db.MusicDatabase
 import neko.music.app.extensions.filterExplicit
 import neko.music.app.extensions.filterExplicitAlbums
@@ -63,6 +79,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -782,17 +799,71 @@ constructor(
       .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 }
 
+data class LibraryMixPreferences(
+  val filterType: LibraryFilter = LibraryFilter.LIBRARY,
+  val viewType: LibraryViewType = LibraryViewType.GRID,
+  val sortType: MixSortType = MixSortType.CREATE_DATE,
+  val sortDescending: Boolean = true,
+  val gridItemSize: GridItemSize = GridItemSize.BIG,
+  val showLiked: Boolean = true,
+  val showDownloaded: Boolean = true,
+  val showExported: Boolean = true,
+  val showTop: Boolean = true,
+  val showBottom: Boolean = true,
+  val showCached: Boolean = true,
+  val ytmSync: Boolean = true,
+  val topSize: String = "50",
+)
+
 @HiltViewModel
 class LibraryMixViewModel
 @Inject
 constructor(
-  @ApplicationContext context: Context,
+  @ApplicationContext private val context: Context,
   database: MusicDatabase,
   private val syncUtils: SyncUtils,
   podcastShows: PodcastShowStore,
 ) : ViewModel() {
   private val _isRefreshing = MutableStateFlow(false)
   val isRefreshing = _isRefreshing.asStateFlow()
+
+  val mixPreferences: StateFlow<LibraryMixPreferences> =
+    context.dataStore.data
+      .map { prefs ->
+        LibraryMixPreferences(
+          filterType = runCatching { prefs[ChipSortTypeKey] }.getOrNull().toEnum(LibraryFilter.LIBRARY),
+          viewType = runCatching { prefs[AlbumViewTypeKey] }.getOrNull().toEnum(LibraryViewType.GRID),
+          sortType = runCatching { prefs[MixSortTypeKey] }.getOrNull().toEnum(MixSortType.CREATE_DATE),
+          sortDescending = runCatching { prefs[MixSortDescendingKey] }.getOrNull() ?: true,
+          gridItemSize = runCatching { prefs[GridItemsSizeKey] }.getOrNull().toEnum(GridItemSize.BIG),
+          showLiked = runCatching { prefs[ShowLikedPlaylistKey] }.getOrNull() ?: true,
+          showDownloaded = runCatching { prefs[ShowDownloadedPlaylistKey] }.getOrNull() ?: true,
+          showExported = runCatching { prefs[ShowExportedPlaylistKey] }.getOrNull() ?: true,
+          showTop = runCatching { prefs[ShowTopPlaylistKey] }.getOrNull() ?: true,
+          showBottom = runCatching { prefs[ShowBottomPlaylistKey] }.getOrNull() ?: true,
+          showCached = runCatching { prefs[ShowCachedPlaylistKey] }.getOrNull() ?: true,
+          ytmSync = runCatching { prefs[YtmSyncKey] }.getOrNull() ?: true,
+          topSize = runCatching { prefs[TopSize] }.getOrNull() ?: "50",
+        )
+      }
+      .distinctUntilChanged()
+      .stateIn(viewModelScope, SharingStarted.Eagerly, LibraryMixPreferences())
+
+  fun setFilterType(value: LibraryFilter) {
+    viewModelScope.launch { context.dataStore.edit { it[ChipSortTypeKey] = value.name } }
+  }
+
+  fun setViewType(value: LibraryViewType) {
+    viewModelScope.launch { context.dataStore.edit { it[AlbumViewTypeKey] = value.name } }
+  }
+
+  fun setSortType(value: MixSortType) {
+    viewModelScope.launch { context.dataStore.edit { it[MixSortTypeKey] = value.name } }
+  }
+
+  fun setSortDescending(value: Boolean) {
+    viewModelScope.launch { context.dataStore.edit { it[MixSortDescendingKey] = value } }
+  }
 
   val syncAllLibrary = { viewModelScope.launch(Dispatchers.IO) { syncUtils.tryAutoSync() } }
 
