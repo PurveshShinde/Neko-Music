@@ -246,8 +246,8 @@ jobs:
           TAG="v${{ needs.detect_version.outputs.version_name }}"
           mkdir -p dist
 
-          cp app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk "dist/nekomusic-${TAG}-arm64.apk"
-          cp app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk "dist/nekomusic-${TAG}-universal.apk"
+          cp app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk "dist/NekoMusic_ARM64.apk"
+          cp app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk "dist/NekoMusic_Universal.apk"
 
           {
             echo "## Neko Music ${TAG}"
@@ -258,8 +258,8 @@ jobs:
               --jq '.body' || true
             echo ""
             echo "### Downloads"
-            echo "- \`nekomusic-${TAG}-arm64.apk\` — Recommended for most modern Android devices (\`arm64-v8a\`)."
-            echo "- \`nekomusic-${TAG}-universal.apk\` — Universal APK for all supported architectures."
+            echo "- \`NekoMusic_ARM64.apk\` — Recommended for most modern Android devices (\`arm64-v8a\`)."
+            echo "- \`NekoMusic_Universal.apk\` — Universal APK for all supported architectures."
           } > dist/release-notes.md
 
           if [ ! -s dist/release-notes.md ]; then
@@ -274,8 +274,8 @@ jobs:
           set -euo pipefail
           TAG="v${{ needs.detect_version.outputs.version_name }}"
           gh release create "$TAG" \
-            "dist/nekomusic-${TAG}-arm64.apk" \
-            "dist/nekomusic-${TAG}-universal.apk" \
+            "dist/NekoMusic_ARM64.apk" \
+            "dist/NekoMusic_Universal.apk" \
             --target "${{ github.sha }}" \
             --title "Neko Music ${TAG}" \
             --notes-file dist/release-notes.md

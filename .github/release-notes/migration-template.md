@@ -26,5 +26,5 @@ We sincerely apologize for the inconvenience and appreciate your continued suppo
 - Added one-time signing key migration notice and automated GitHub Release workflow.
 
 ### Downloads
-- `nekomusic-{{TAG}}-arm64.apk` — Recommended for most modern Android devices (`arm64-v8a`).
-- `nekomusic-{{TAG}}-universal.apk` — Universal APK for all supported architectures.
+- `NekoMusic_ARM64.apk` — Recommended for most modern Android devices (`arm64-v8a`).
+- `NekoMusic_Universal.apk` — Universal APK for all supported architectures.
