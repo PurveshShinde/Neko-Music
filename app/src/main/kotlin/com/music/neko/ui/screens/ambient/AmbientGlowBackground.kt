@@ -43,6 +43,11 @@ fun AmbientGlowBackground(mediaMetadata: MediaMetadata?, modifier: Modifier = Mo
     val currentMetadata = mediaMetadata ?: return@LaunchedEffect
     val url = currentMetadata.thumbnailUrl ?: return@LaunchedEffect
 
+    neko.music.app.ui.theme.AlbumPaletteCache.get(url)?.let { cached ->
+      gradientColors = cached.glowColors
+      return@LaunchedEffect
+    }
+
     withContext(Dispatchers.IO) {
       val request =
         ImageRequest.Builder(context).data(url).size(100, 100).allowHardware(false).build()
@@ -52,19 +57,12 @@ fun AmbientGlowBackground(mediaMetadata: MediaMetadata?, modifier: Modifier = Mo
         val bitmap = result.image?.toBitmap()
         if (bitmap != null) {
           val fallbackColor = Color.DarkGray.toArgb()
-          val palette =
-            Palette.from(bitmap).maximumColorCount(8).resizeBitmapArea(100 * 100).generate()
-
           val extractedColors =
-            listOfNotNull(
-                palette.getVibrantColor(fallbackColor).let { Color(it) },
-                palette.getLightVibrantColor(fallbackColor).let { Color(it) },
-                palette.getDarkVibrantColor(fallbackColor).let { Color(it) },
-                palette.getMutedColor(fallbackColor).let { Color(it) },
-                palette.getLightMutedColor(fallbackColor).let { Color(it) },
-                palette.getDarkMutedColor(fallbackColor).let { Color(it) }
-              )
-              .distinct()
+            neko.music.app.ui.theme.AlbumPaletteCache.getOrExtract(
+              artworkUrl = url,
+              bitmap = bitmap,
+              fallbackColor = fallbackColor,
+            ).glowColors
 
           withContext(Dispatchers.Main) { gradientColors = extractedColors }
         }

@@ -1,8 +1,12 @@
 package neko.music.app.viewmodels
 
 import android.content.Context
+import android.net.ConnectivityManager
+import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.SimpleCache
 import com.music.neko.spotify.LoadSpotifyRecommendationsUseCase
 import com.music.innertube.YouTube
 import com.music.innertube.models.AlbumItem
@@ -24,7 +28,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import neko.music.app.R
 import neko.music.app.constants.AlbumSortType
 import neko.music.app.constants.ArtistSortType
+import neko.music.app.constants.AudioQuality
+import neko.music.app.constants.AudioQualityKey
 import neko.music.app.constants.BlockedArtistsKey
+import neko.music.app.constants.DataSaverEnabledKey
 import neko.music.app.constants.DislikedSongsKey
 import neko.music.app.constants.HideExplicitKey
 import neko.music.app.constants.HideVideoSongsKey
@@ -41,11 +48,13 @@ import neko.music.app.db.entities.Artist as DbArtist
 import neko.music.app.db.entities.LocalItem
 import neko.music.app.db.entities.Song
 import neko.music.app.db.entities.SpeedDialItem
+import neko.music.app.di.PlayerCache
 import neko.music.app.extensions.filterVideoSongs
 import neko.music.app.extensions.toEnum
 import neko.music.app.models.SimilarRecommendation
 import neko.music.app.utils.PodcastProgress
 import neko.music.app.utils.SyncUtils
+import neko.music.app.utils.YTPlayerUtils
 import neko.music.app.utils.dataStore
 import neko.music.app.utils.get
 import neko.music.app.utils.filterQuickPickSongs
@@ -56,6 +65,7 @@ import javax.inject.Inject
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -87,7 +97,7 @@ data class DailyDiscoverItem(
 
 data class CommunityPlaylistItem(val playlist: PlaylistItem, val songs: List<SongItem>)
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, UnstableApi::class)
 @HiltViewModel
 class HomeViewModel
 @Inject
@@ -96,6 +106,7 @@ constructor(
   val database: MusicDatabase,
   val syncUtils: SyncUtils,
   val loadSpotifyRecommendationsUseCase: LoadSpotifyRecommendationsUseCase,
+  @PlayerCache private val playerCache: SimpleCache,
 ) : ViewModel() {
   val isRefreshing = MutableStateFlow(false)
   val isLoading = MutableStateFlow(false)
@@ -1450,5 +1461,74 @@ constructor(
           }
         }
     }
+
+    viewModelScope.launch(Dispatchers.IO) {
+      heroSongs
+        .map { songs -> songs.take(2).map { it.id } }
+        .distinctUntilChanged()
+        .collectLatest { initialIds ->
+          if (initialIds.isNotEmpty()) {
+            prefetchHeroSongIds(initialIds)
+          }
+        }
+    }
   }
+
+  private val connectivityManager: ConnectivityManager by lazy {
+    context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+  }
+  private var heroFocusPrefetchJob: Job? = null
+
+  fun onHeroCarouselFocusChanged(index: Int) {
+    val targetIds = heroCarouselPrefetchTargets(heroSongs.value, index)
+    if (targetIds.isEmpty()) return
+
+    heroFocusPrefetchJob?.cancel()
+    heroFocusPrefetchJob = viewModelScope.launch(Dispatchers.IO) { prefetchHeroSongIds(targetIds) }
+  }
+
+  fun prefetchSong(videoId: String) {
+    if (videoId.isBlank() || videoId.startsWith("LOCAL_")) return
+    viewModelScope.launch(Dispatchers.IO) {
+      val isDataSaver = runCatching { context.dataStore.get(DataSaverEnabledKey, false) }.getOrDefault(false)
+      if (isDataSaver) return@launch
+      val quality =
+        runCatching { context.dataStore.get(AudioQualityKey, AudioQuality.AUTO.name) }
+          .getOrNull()
+          .toEnum(AudioQuality.AUTO)
+      YTPlayerUtils.prefetchStream(videoId, quality, connectivityManager)
+    }
+  }
+
+  private suspend fun prefetchHeroSongIds(ids: List<String>) {
+    val isDataSaver = runCatching { context.dataStore.get(DataSaverEnabledKey, false) }.getOrDefault(false)
+    if (isDataSaver) return
+    val quality =
+      runCatching { context.dataStore.get(AudioQualityKey, AudioQuality.AUTO.name) }
+        .getOrNull()
+        .toEnum(AudioQuality.AUTO)
+    for (id in ids) {
+      if (id.isBlank() || id.startsWith("LOCAL_")) continue
+      YTPlayerUtils.prefetchAndPrewarm(
+        videoId = id,
+        audioQuality = quality,
+        connectivityManager = connectivityManager,
+        playerCache = playerCache,
+        isDataSaver = false,
+      )
+    }
+  }
+}
+
+internal fun heroCarouselPrefetchTargets(
+  songs: List<SongItem>,
+  index: Int,
+): List<String> {
+  if (songs.isEmpty() || index !in songs.indices) return emptyList()
+  val size = songs.size
+  return buildList {
+    add(songs[index].id)
+    if (size > 1) add(songs[(index + 1) % size].id)
+    if (size > 2) add(songs[(index - 1 + size) % size].id)
+  }.distinct()
 }

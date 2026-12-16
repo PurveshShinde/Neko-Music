@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ### Upcoming Changes
+- **Instant Playback & First-Chunk Pre-Warm:** Added 256 KB `playerCache` first-chunk pre-warming for Hero Carousel tracks (respecting Data Saver and metered network settings), eager ViewModel-level Hero Carousel prefetching with neighbor coverage, and touch-down (`PointerEventPass.Initial`) stream resolution prefetching on Home song cards.
+- **Stream Resilience & Network Handoffs:** Added automatic HTTP 403 recovery with per-track retry limits (`2` max), bounded `hotStreamCache` (`80` entries, 35-minute TTL), metered/timeout bitrate fallback (`251` -> `250`/`140`), and `NET_CAPABILITY_VALIDATED` offline span protection for partial caches.
+- **Compose UI & Scroll Smoothness:** Added stable `contentType` across Home lazy lists, isolated high-frequency playback position polling to leaf seekbar and elapsed-time composables, added a 64-entry `LruCache` for album palette extraction, and constrained Home Coil thumbnail decode sizes.
 - **Library Scroll Restoration:** Eliminated Frame-1 DataStore preference fallback flashes via an in-memory preference cache and hoisted `LibraryScreen` / `LibraryMixScreen` preferences into `LibraryMixViewModel`, preserving exact scroll positions when returning from detail screens.
 
 ---

@@ -706,16 +706,21 @@ fun BottomSheetPlayer(
         playerBackground == PlayerBackgroundStyle.GLOW_ANIMATED
     ) {
       val currentMetadata = mediaMetadata
-      if (currentMetadata != null && currentMetadata.thumbnailUrl != null) {
-        val cachedColors = gradientColorsCache[currentMetadata.id]
-        if (cachedColors != null) {
-          gradientColors = cachedColors
+      val thumbnailUrl = currentMetadata?.thumbnailUrl
+      if (currentMetadata != null && thumbnailUrl != null) {
+        neko.music.app.ui.theme.AlbumPaletteCache.get(thumbnailUrl)?.let { cached ->
+          gradientColors =
+            if (playerBackground == PlayerBackgroundStyle.GLOW_ANIMATED) {
+              cached.glowColors
+            } else {
+              cached.gradientColors
+            }
           return@LaunchedEffect
         }
         withContext(Dispatchers.IO) {
           val request =
             ImageRequest.Builder(context)
-              .data(currentMetadata.thumbnailUrl)
+              .data(thumbnailUrl)
               .size(100, 100)
               .allowHardware(false)
               .memoryCacheKey("gradient_${currentMetadata.id}")
@@ -725,26 +730,19 @@ fun BottomSheetPlayer(
           if (result != null) {
             val bitmap = result.image?.toBitmap()
             if (bitmap != null) {
-              val palette =
+              val paletteColors =
                 withContext(Dispatchers.Default) {
-                  Palette.from(bitmap).maximumColorCount(8).resizeBitmapArea(100 * 100).generate()
+                  neko.music.app.ui.theme.AlbumPaletteCache.getOrExtract(
+                    artworkUrl = thumbnailUrl,
+                    bitmap = bitmap,
+                    fallbackColor = fallbackColor,
+                  )
                 }
               val extractedColors =
                 if (playerBackground == PlayerBackgroundStyle.GLOW_ANIMATED) {
-                  listOfNotNull(
-                      palette.getVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getLightVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getDarkVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getMutedColor(fallbackColor).let { Color(it) },
-                      palette.getLightMutedColor(fallbackColor).let { Color(it) },
-                      palette.getDarkMutedColor(fallbackColor).let { Color(it) },
-                    )
-                    .distinct()
+                  paletteColors.glowColors
                 } else {
-                  PlayerColorExtractor.extractGradientColors(
-                    palette = palette,
-                    fallbackColor = fallbackColor,
-                  )
+                  paletteColors.gradientColors
                 }
               gradientColorsCache[currentMetadata.id] = extractedColors
               withContext(Dispatchers.Main) { gradientColors = extractedColors }
@@ -2256,170 +2254,40 @@ fun BottomSheetPlayer(
 
       Spacer(Modifier.height(if (useNewPlayerDesign) 24.dp else 20.dp))
 
-      when (sliderStyle) {
-        SliderStyle.DEFAULT -> {
-          Slider(
-            value = (sliderPosition ?: effectivePosition).toFloat(),
-            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-            onValueChange = {
-              if (!isListenTogetherGuest) {
-                sliderPosition = it.toLong()
-              }
-            },
-            onValueChangeFinished = {
-              if (!isListenTogetherGuest) {
-                sliderPosition?.let {
-                  if (isCasting) {
-                    castHandler?.seekTo(it)
-                    lastManualSeekTime = System.currentTimeMillis()
-                  } else {
-                    playerConnection.player.seekTo(it)
-                  }
-                  position = it
-                }
-                sliderPosition = null
-              }
-            },
-            enabled = !isListenTogetherGuest,
-            colors =
-              PlayerSliderColors.getSliderColors(
-                activeColor =
-                  if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                playerBackground = playerBackground,
-                useDarkTheme = useDarkTheme,
-              ),
-            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-          )
-        }
-        SliderStyle.WAVY -> {
-          if (squigglySlider) {
-            SquigglySlider(
-              value = (sliderPosition ?: effectivePosition).toFloat(),
-              valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-              onValueChange = { sliderPosition = it.toLong() },
-              onValueChangeFinished = {
-                sliderPosition?.let {
-                  if (isCasting) {
-                    castHandler?.seekTo(it)
-                    lastManualSeekTime = System.currentTimeMillis()
-                  } else {
-                    playerConnection.player.seekTo(it)
-                  }
-                  position = it
-                }
-                sliderPosition = null
-              },
-              modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-              colors =
-                PlayerSliderColors.getSliderColors(
-                  activeColor =
-                    if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                  playerBackground = playerBackground,
-                  useDarkTheme = useDarkTheme,
-                ),
-              isPlaying = effectiveIsPlaying,
-            )
-          } else {
-            WavySlider(
-              value = (sliderPosition ?: effectivePosition).toFloat(),
-              valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-              onValueChange = { sliderPosition = it.toLong() },
-              onValueChangeFinished = {
-                sliderPosition?.let {
-                  if (isCasting) {
-                    castHandler?.seekTo(it)
-                    lastManualSeekTime = System.currentTimeMillis()
-                  } else {
-                    playerConnection.player.seekTo(it)
-                  }
-                  position = it
-                }
-                sliderPosition = null
-              },
-              colors =
-                PlayerSliderColors.getSliderColors(
-                  activeColor =
-                    if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f),
-                  playerBackground = playerBackground,
-                  useDarkTheme = useDarkTheme,
-                ),
-              modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-              isPlaying = effectiveIsPlaying,
-            )
+      PlayerSeekBar(
+        positionProvider = { sliderPosition ?: effectivePosition },
+        duration = duration,
+        sliderStyle = sliderStyle,
+        squigglySlider = squigglySlider,
+        isListenTogetherGuest = isListenTogetherGuest,
+        isPlaying = effectiveIsPlaying,
+        useNewPlayerDesign = useNewPlayerDesign,
+        playerBackground = playerBackground,
+        useDarkTheme = useDarkTheme,
+        textButtonColor = textButtonColor,
+        onValueChange = { sliderPosition = it },
+        onValueChangeFinished = {
+          sliderPosition?.let {
+            if (isCasting) {
+              castHandler?.seekTo(it)
+              lastManualSeekTime = System.currentTimeMillis()
+            } else {
+              playerConnection.player.seekTo(it)
+            }
+            position = it
           }
-        }
-        SliderStyle.SLIM -> {
-          val trackInteractionSource = remember { MutableInteractionSource() }
-          val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
-          val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
-          val isTrackActive = (isTrackDragged || isTrackPressed) && !useNewPlayerDesign
-
-          val trackHeight by
-            animateDpAsState(
-              targetValue = if (isTrackActive) 16.dp else 10.dp,
-              animationSpec =
-                spring(
-                  dampingRatio = Spring.DampingRatioMediumBouncy,
-                  stiffness = Spring.StiffnessMedium,
-                ),
-              label = "trackHeight",
-            )
-
-          Slider(
-            value = (sliderPosition ?: effectivePosition).toFloat(),
-            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-            onValueChange = {
-              if (!isListenTogetherGuest) {
-                sliderPosition = it.toLong()
-              }
-            },
-            onValueChangeFinished = {
-              if (!isListenTogetherGuest) {
-                sliderPosition?.let {
-                  if (isCasting) {
-                    castHandler?.seekTo(it)
-                    lastManualSeekTime = System.currentTimeMillis()
-                  } else {
-                    playerConnection.player.seekTo(it)
-                  }
-                  position = it
-                }
-                sliderPosition = null
-              }
-            },
-            enabled = !isListenTogetherGuest,
-            interactionSource = trackInteractionSource,
-            thumb = { Spacer(modifier = Modifier.size(0.dp)) },
-            track = { sliderState ->
-              PlayerSliderTrack(
-                sliderState = sliderState,
-                trackHeight = trackHeight,
-                colors =
-                  PlayerSliderColors.getSliderColors(
-                    activeColor =
-                      if (useNewPlayerDesign) textButtonColor
-                      else textButtonColor.copy(alpha = 0.7f),
-                    playerBackground = playerBackground,
-                    useDarkTheme = useDarkTheme,
-                  ),
-              )
-            },
-            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-          )
-        }
-      }
+          sliderPosition = null
+        },
+      )
       Spacer(Modifier.height(4.dp))
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(horizontal = PlayerHorizontalPadding + 4.dp),
       ) {
-        Text(
-          text = makeTimeString(sliderPosition ?: effectivePosition),
-          style = MaterialTheme.typography.labelMedium,
+        PlayerElapsedTimeText(
+          positionProvider = { sliderPosition ?: effectivePosition },
           color = TextBackgroundColor,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
 
@@ -2490,9 +2358,13 @@ fun BottomSheetPlayer(
           // Beat-synced automix countdown: beats left until the planned mix point,
           // ticking with playback position and pulsing at the track's tempo.
           val mixBeatMs = automixDebug?.outBpm?.takeIf { it > 0f }?.let { 60_000f / it } ?: 500f
-          val mixBeatsLeft =
-            automixDebug?.triggerTimeMs?.let {
-              kotlin.math.ceil((it - (sliderPosition ?: effectivePosition)) / mixBeatMs).toInt()
+          val mixBeatsLeft by
+            remember(automixDebug, mixBeatMs) {
+              derivedStateOf {
+                automixDebug?.triggerTimeMs?.let {
+                  kotlin.math.ceil((it - (sliderPosition ?: effectivePosition)) / mixBeatMs).toInt()
+                }
+              }
             }
           val mixCountdownActive = !isCrossfading && mixBeatsLeft != null && mixBeatsLeft in 1..16
 
@@ -3847,4 +3719,136 @@ private fun PillTabItem(
       color = if (isSelected) contentColor else unselectedContentColor,
     )
   }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerSeekBar(
+  positionProvider: () -> Long,
+  duration: Long,
+  sliderStyle: SliderStyle,
+  squigglySlider: Boolean,
+  isListenTogetherGuest: Boolean,
+  isPlaying: Boolean,
+  useNewPlayerDesign: Boolean,
+  playerBackground: PlayerBackgroundStyle,
+  useDarkTheme: Boolean,
+  textButtonColor: Color,
+  onValueChange: (Long) -> Unit,
+  onValueChangeFinished: () -> Unit,
+) {
+  val currentPosition = positionProvider()
+  val valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat())
+  val activeColor =
+    if (useNewPlayerDesign) textButtonColor else textButtonColor.copy(alpha = 0.7f)
+  val colors =
+    PlayerSliderColors.getSliderColors(
+      activeColor = activeColor,
+      playerBackground = playerBackground,
+      useDarkTheme = useDarkTheme,
+    )
+
+  when (sliderStyle) {
+    SliderStyle.DEFAULT -> {
+      Slider(
+        value = currentPosition.toFloat(),
+        valueRange = valueRange,
+        onValueChange = {
+          if (!isListenTogetherGuest) {
+            onValueChange(it.toLong())
+          }
+        },
+        onValueChangeFinished = {
+          if (!isListenTogetherGuest) {
+            onValueChangeFinished()
+          }
+        },
+        enabled = !isListenTogetherGuest,
+        colors = colors,
+        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+      )
+    }
+    SliderStyle.WAVY -> {
+      if (squigglySlider) {
+        SquigglySlider(
+          value = currentPosition.toFloat(),
+          valueRange = valueRange,
+          onValueChange = { onValueChange(it.toLong()) },
+          onValueChangeFinished = onValueChangeFinished,
+          modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+          colors = colors,
+          isPlaying = isPlaying,
+        )
+      } else {
+        WavySlider(
+          value = currentPosition.toFloat(),
+          valueRange = valueRange,
+          onValueChange = { onValueChange(it.toLong()) },
+          onValueChangeFinished = onValueChangeFinished,
+          colors = colors,
+          modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+          isPlaying = isPlaying,
+        )
+      }
+    }
+    SliderStyle.SLIM -> {
+      val trackInteractionSource = remember { MutableInteractionSource() }
+      val isTrackDragged by trackInteractionSource.collectIsDraggedAsState()
+      val isTrackPressed by trackInteractionSource.collectIsPressedAsState()
+      val isTrackActive = (isTrackDragged || isTrackPressed) && !useNewPlayerDesign
+
+      val trackHeight by
+        animateDpAsState(
+          targetValue = if (isTrackActive) 16.dp else 10.dp,
+          animationSpec =
+            spring(
+              dampingRatio = Spring.DampingRatioMediumBouncy,
+              stiffness = Spring.StiffnessMedium,
+            ),
+          label = "trackHeight",
+        )
+
+      Slider(
+        value = currentPosition.toFloat(),
+        valueRange = valueRange,
+        onValueChange = {
+          if (!isListenTogetherGuest) {
+            onValueChange(it.toLong())
+          }
+        },
+        onValueChangeFinished = {
+          if (!isListenTogetherGuest) {
+            onValueChangeFinished()
+          }
+        },
+        enabled = !isListenTogetherGuest,
+        interactionSource = trackInteractionSource,
+        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+        track = { sliderState ->
+          PlayerSliderTrack(
+            sliderState = sliderState,
+            trackHeight = trackHeight,
+            colors = colors,
+          )
+        },
+        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PlayerElapsedTimeText(
+  positionProvider: () -> Long,
+  color: Color,
+  modifier: Modifier = Modifier,
+) {
+  Text(
+    text = makeTimeString(positionProvider()),
+    style = MaterialTheme.typography.labelMedium,
+    color = color,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = modifier,
+  )
 }

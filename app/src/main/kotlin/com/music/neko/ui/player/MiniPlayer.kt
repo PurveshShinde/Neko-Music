@@ -1045,11 +1045,22 @@ private fun MiniPlayerColorExtractor(
         miniPlayerBackground == PlayerBackgroundStyle.GLOW_ANIMATED
     ) {
       val currentMetadata = mediaMetadata
-      if (currentMetadata?.thumbnailUrl != null) {
+      val thumbnailUrl = currentMetadata?.thumbnailUrl
+      if (thumbnailUrl != null) {
+        neko.music.app.ui.theme.AlbumPaletteCache.get(thumbnailUrl)?.let { cached ->
+          onGradientColorsChange(
+            if (miniPlayerBackground == PlayerBackgroundStyle.GLOW_ANIMATED) {
+              cached.glowColors
+            } else {
+              cached.gradientColors
+            }
+          )
+          return@LaunchedEffect
+        }
         withContext(Dispatchers.IO) {
           val request =
             ImageRequest.Builder(context)
-              .data(currentMetadata.thumbnailUrl)
+              .data(thumbnailUrl)
               .size(100, 100)
               .allowHardware(false)
               .build()
@@ -1058,26 +1069,19 @@ private fun MiniPlayerColorExtractor(
           if (result != null) {
             val bitmap = result.image?.toBitmap()
             if (bitmap != null) {
-              val palette =
+              val paletteColors =
                 withContext(Dispatchers.Default) {
-                  Palette.from(bitmap).maximumColorCount(8).resizeBitmapArea(100 * 100).generate()
+                  neko.music.app.ui.theme.AlbumPaletteCache.getOrExtract(
+                    artworkUrl = thumbnailUrl,
+                    bitmap = bitmap,
+                    fallbackColor = fallbackColor,
+                  )
                 }
               val extractedColors =
                 if (miniPlayerBackground == PlayerBackgroundStyle.GLOW_ANIMATED) {
-                  listOfNotNull(
-                      palette.getVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getLightVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getDarkVibrantColor(fallbackColor).let { Color(it) },
-                      palette.getMutedColor(fallbackColor).let { Color(it) },
-                      palette.getLightMutedColor(fallbackColor).let { Color(it) },
-                      palette.getDarkMutedColor(fallbackColor).let { Color(it) }
-                    )
-                    .distinct()
+                  paletteColors.glowColors
                 } else {
-                  PlayerColorExtractor.extractGradientColors(
-                    palette = palette,
-                    fallbackColor = fallbackColor
-                  )
+                  paletteColors.gradientColors
                 }
               withContext(Dispatchers.Main) { onGradientColorsChange(extractedColors) }
             }

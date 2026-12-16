@@ -6,6 +6,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -75,6 +77,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -163,8 +167,22 @@ import neko.music.app.viewmodels.PodcastsViewModel
 import kotlin.math.min
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+private fun Modifier.prefetchOnTouchDown(
+  key: Any?,
+  onPrefetch: () -> Unit,
+): Modifier =
+  pointerInput(key) {
+    awaitEachGesture {
+      awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      onPrefetch()
+    }
+  }
 
 private fun NavController.navigateToPlaylistItem(playlist: PlaylistItem) {
   when (val playlistId = playlist.id.removePrefix("VL")) {
@@ -249,13 +267,13 @@ fun CommunityPlaylistCard(
           Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.weight(1f)) {
               AsyncImage(
-                model = item.songs.getOrNull(0)?.thumbnail?.resize(544, 544),
+                model = item.songs.getOrNull(0)?.thumbnail?.resize(160, 160),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize()
               )
               AsyncImage(
-                model = item.songs.getOrNull(1)?.thumbnail?.resize(544, 544),
+                model = item.songs.getOrNull(1)?.thumbnail?.resize(160, 160),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize()
@@ -263,13 +281,13 @@ fun CommunityPlaylistCard(
             }
             Row(modifier = Modifier.weight(1f)) {
               AsyncImage(
-                model = item.songs.getOrNull(2)?.thumbnail?.resize(544, 544),
+                model = item.songs.getOrNull(2)?.thumbnail?.resize(160, 160),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize()
               )
               AsyncImage(
-                model = item.songs.getOrNull(3)?.thumbnail?.resize(544, 544),
+                model = item.songs.getOrNull(3)?.thumbnail?.resize(160, 160),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize()
@@ -307,7 +325,7 @@ fun CommunityPlaylistCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             AsyncImage(
-              model = song.thumbnail.resize(544, 544),
+              model = song.thumbnail.resize(160, 160),
               contentDescription = null,
               modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
               contentScale = ContentScale.Crop
@@ -482,7 +500,8 @@ fun DailyDiscoverCard(
       AsyncImage(
         model =
           ImageRequest.Builder(LocalContext.current)
-            .data(dailyDiscover.recommendation.thumbnail?.resize(1200, 1200))
+            .data(dailyDiscover.recommendation.thumbnail?.resize(600, 600))
+            .size(600)
             .crossfade(true)
             .build(),
         contentDescription = null,
@@ -569,7 +588,8 @@ fun DailyDiscoverCard(
 @OptIn(
   ExperimentalFoundationApi::class,
   ExperimentalMaterial3Api::class,
-  ExperimentalMaterial3ExpressiveApi::class
+  ExperimentalMaterial3ExpressiveApi::class,
+  FlowPreview::class
 )
 @Composable
 fun HomeScreen(
@@ -680,6 +700,11 @@ fun HomeScreen(
           song = it,
           modifier =
             Modifier.fillMaxWidth()
+              .prefetchOnTouchDown(it.id) {
+                if (it.id != mediaMetadata?.id && !it.song.isLocal) {
+                  viewModel.prefetchSong(it.id)
+                }
+              }
               .combinedClickable(
                 onClick = {
                   if (it.id == mediaMetadata?.id) {
@@ -762,7 +787,15 @@ fun HomeScreen(
       thumbnailRatio = 1f,
       forceCrop = true,
       modifier =
-        Modifier.combinedClickable(
+        Modifier
+          .then(
+            if (item is SongItem && item.id != mediaMetadata?.id) {
+              Modifier.prefetchOnTouchDown(item.id) { viewModel.prefetchSong(item.id) }
+            } else {
+              Modifier
+            }
+          )
+          .combinedClickable(
           onClick = {
             when (item) {
               is SongItem ->
@@ -1005,7 +1038,7 @@ fun HomeScreen(
         modifier = Modifier.hapticScrollEdge(lazylistState),
         contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
       ) {
-        item {
+        item(key = "home_chips", contentType = { "chips_row" }) {
           ChipsRow(
             chips =
               homePage
@@ -1274,7 +1307,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.animateItem()
                   ) {
-                    items(items = songs.distinctBy { it.id }, key = { it.id }) { songObj ->
+                    items(items = songs.distinctBy { it.id }, key = { it.id }, contentType = { it::class }) { songObj ->
                       localGridItem(songObj)
                     }
                   }
@@ -1306,6 +1339,13 @@ fun HomeScreen(
                       }
                     }
 
+                    LaunchedEffect(carouselState, songIds) {
+                      snapshotFlow { carouselState.currentItem }
+                        .distinctUntilChanged()
+                        .debounce(150)
+                        .collect { index -> viewModel.onHeroCarouselFocusChanged(index) }
+                    }
+
                     HorizontalCenteredHeroCarousel(
                       state = carouselState,
                       maxItemWidth = heroWidth,
@@ -1328,6 +1368,11 @@ fun HomeScreen(
                               MaterialTheme.shapes.extraLarge
                             )
                             .focusable()
+                            .prefetchOnTouchDown(song.id) {
+                              if (!isActive && localSong?.song?.isLocal != true) {
+                                viewModel.prefetchSong(song.id)
+                              }
+                            }
                             .combinedClickable(
                               onClick = {
                                 if (isActive) {
@@ -1442,7 +1487,7 @@ fun HomeScreen(
                       horizontalArrangement = Arrangement.spacedBy(16.dp),
                       modifier = Modifier.animateItem()
                     ) {
-                      items(playlists.distinctBy { it.playlist.id }, key = { it.playlist.id }) {
+                      items(playlists.distinctBy { it.playlist.id }, key = { it.playlist.id }, contentType = { it::class }) {
                         item ->
                         CommunityPlaylistCard(
                           item = item,
@@ -1549,7 +1594,7 @@ fun HomeScreen(
                           )
                           .animateItem()
                     ) {
-                      items(keepListening.distinctBy { it.id }, key = { it.id }) {
+                      items(keepListening.distinctBy { it.id }, key = { it.id }, contentType = { it::class }) {
                         localGridItem(it)
                       }
                     }
@@ -1606,6 +1651,7 @@ fun HomeScreen(
                       items(
                         items = accountPlaylists.distinctBy { it.id },
                         key = { it.id },
+                        contentType = { it::class },
                       ) { item ->
                         ytGridItem(item)
                       }
@@ -1648,7 +1694,8 @@ fun HomeScreen(
                     ) {
                       itemsIndexed(
                         items = forgottenFavorites.distinctBy { it.id },
-                        key = { _, it -> it.id }
+                        key = { _, it -> it.id },
+                        contentType = { _, it -> it::class },
                       ) { index, originalSong ->
                         val song by
                           database.song(originalSong.id).collectAsState(initial = originalSong)
@@ -1745,7 +1792,7 @@ fun HomeScreen(
                       WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
                     modifier = Modifier.animateItem()
                   ) {
-                    items(recommendation.items.distinctBy { it.id }, key = { it.id }) { item ->
+                    items(recommendation.items.distinctBy { it.id }, key = { it.id }, contentType = { it::class }) { item ->
                       ytGridItem(item)
                     }
                   }
@@ -1827,7 +1874,8 @@ fun HomeScreen(
                     ) {
                       itemsIndexed(
                         items = sectionSongs.distinctBy { it.id },
-                        key = { _, it -> it.id }
+                        key = { _, it -> it.id },
+                        contentType = { _, it -> it::class },
                       ) { index, song ->
                         YouTubeListItem(
                           item = song,
@@ -1890,7 +1938,7 @@ fun HomeScreen(
                           .asPaddingValues(),
                       modifier = Modifier.animateItem()
                     ) {
-                      items(rawItems.distinctBy { it.id }, key = { it.id }) { item ->
+                      items(rawItems.distinctBy { it.id }, key = { it.id }, contentType = { it::class }) { item ->
                         ytGridItem(item)
                       }
                     }
@@ -1914,7 +1962,7 @@ fun HomeScreen(
                     modifier =
                       Modifier.height((MoodAndGenresButtonHeight + 12.dp) * 4 + 12.dp).animateItem()
                   ) {
-                    items(moodAndGenres.distinctBy { it.title }, key = { it.title }) {
+                    items(moodAndGenres.distinctBy { it.title }, key = { it.title }, contentType = { it::class }) {
                       MoodAndGenresButton(
                         title = it.title,
                         onClick = {
@@ -1951,7 +1999,7 @@ fun HomeScreen(
                       WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
                     modifier = Modifier.animateItem()
                   ) {
-                    items(items = yourMusicYourMood.distinctBy { it.id }, key = { "ymym_${it.id}" }) {
+                    items(items = yourMusicYourMood.distinctBy { it.id }, key = { "ymym_${it.id}" }, contentType = { it::class }) {
                       localGridItem(it)
                     }
                   }
@@ -1969,7 +2017,7 @@ fun HomeScreen(
                       WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
                     modifier = Modifier.animateItem()
                   ) {
-                    items(items = madeForYouItems.distinctBy { it.id }, key = { "mfy_${it.id}" }) {
+                    items(items = madeForYouItems.distinctBy { it.id }, key = { "mfy_${it.id}" }, contentType = { it::class }) {
                       ytGridItem(it)
                     }
                   }
@@ -1989,7 +2037,8 @@ fun HomeScreen(
                   ) {
                     items(
                       items = yourFavouriteArtists.distinctBy { it.id },
-                      key = { "yfa_${it.id}" }
+                      key = { "yfa_${it.id}" },
+                      contentType = { it::class },
                     ) {
                       localGridItem(it)
                     }
@@ -2013,7 +2062,8 @@ fun HomeScreen(
                   ) {
                     items(
                       items = newFromFavouriteArtists.distinctBy { it.id },
-                      key = { "nffa_${it.id}" }
+                      key = { "nffa_${it.id}" },
+                      contentType = { it::class },
                     ) {
                       ytGridItem(it)
                     }
@@ -2049,7 +2099,7 @@ fun HomeScreen(
                       WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues(),
                     modifier = Modifier.animateItem()
                   ) {
-                    items(rec.items.distinctBy { it.id }, key = { "byl_${section.index}_${it.id}" }) {
+                    items(rec.items.distinctBy { it.id }, key = { "byl_${section.index}_${it.id}" }, contentType = { it::class }) {
                       ytGridItem(it)
                     }
                   }
@@ -2072,7 +2122,8 @@ fun HomeScreen(
                   ) {
                     items(
                       items = discoverSomethingNew.distinctBy { it.id },
-                      key = { "dsn_${it.id}" }
+                      key = { "dsn_${it.id}" },
+                      contentType = { it::class },
                     ) {
                       ytGridItem(it)
                     }

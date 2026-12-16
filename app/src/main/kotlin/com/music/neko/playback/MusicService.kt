@@ -565,6 +565,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
   private val bypassCacheForQualityChange = mutableSetOf<String>()
 
   private var currentMediaIdRetryCount = mutableMapOf<String, Int>()
+  private val recoveryAttempts = mutableMapOf<String, Int>()
   private val MAX_RETRY_PER_SONG = 3
   private val RETRY_DELAY_MS = 1000L
 
@@ -2932,6 +2933,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     reason: Int,
   ) {
     cutoffGuard.onTrackChanged(mediaItem?.mediaId)
+    mediaItem?.mediaId?.let { recoveryAttempts.remove(it) }
     val prevItem = trackedMediaItem
     resumePodcastPosition(mediaItem, prevItem, reason)
     applyEpisodeSpeed()
@@ -3286,6 +3288,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
 
       player.currentMediaItem?.mediaId?.let { mediaId ->
         resetRetryCount(mediaId)
+        recoveryAttempts.remove(mediaId)
         Timber.tag(TAG).d("Playback successful for $mediaId, reset retry count")
       }
       scheduleCrossfade()
@@ -3608,14 +3611,49 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
 
 
   override fun onPlayerError(error: PlaybackException) {
-    super.onPlayerError(error)
-
     if (!playerInitialized.value) {
       Timber.tag(TAG).e(error, "Player error occurred but player not initialized")
+      super.onPlayerError(error)
       return
     }
 
+    val httpError =
+      generateSequence<Throwable>(error) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()
+
     val mediaId = player.currentMediaItem?.mediaId
+    if (
+      mediaId != null &&
+        (httpError?.responseCode == 403 ||
+          (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && isExpiredUrlError(error)))
+    ) {
+      val attempts = recoveryAttempts.getOrDefault(mediaId, 0)
+      if (attempts < 2) {
+        recoveryAttempts[mediaId] = attempts + 1
+        Timber.tag(TAG).w("HTTP 403 detected for $mediaId (attempt ${attempts + 1}/2), evicting hot stream and re-seeking")
+        httpError?.dataSpec?.uri?.toString()?.let { urlStr ->
+          neko.music.app.utils.InnerTubeXResolver.onRefused(urlStr)
+        }
+        YTPlayerUtils.evictHotStream(mediaId)
+        songUrlCache.remove("${mediaId}_${audioQuality.name}")
+
+        val resumeIndex = player.currentMediaItemIndex
+        val resumePositionMs = player.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = player.playWhenReady
+
+        player.seekTo(resumeIndex, resumePositionMs)
+        player.prepare()
+        player.playWhenReady = shouldPlay
+        return
+      }
+      Timber.tag(TAG).w("HTTP 403 recovery exhausted for $mediaId after $attempts attempts")
+      markSongAsFailed(mediaId)
+      handleFinalFailure()
+      return
+    }
+
+    super.onPlayerError(error)
     Timber.tag(TAG)
       .w(
         error,
@@ -4234,11 +4272,32 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
             return@Factory cachedStream.resolve(dataSpec)
           }
 
+          if (!YTPlayerUtils.isNetworkValidated(connectivityManager)) {
+            throw PlaybackException(
+              "Offline: stream span not cached",
+              YTPlayerUtils.OfflinePlaybackException("No validated internet connection for $mediaId"),
+              PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            )
+          }
+
           scope.launch(Dispatchers.IO) { recoverSong(mediaId, isOfflinePlayback = true) }
           return@Factory cachedStream.resolve(dataSpec)
         }
       } else {
         Timber.tag("MusicService").i("BYPASSING CACHE for $mediaId due to quality change")
+      }
+
+      if (!YTPlayerUtils.isNetworkValidated(connectivityManager)) {
+        val spanLen = if (dataSpec.length >= 0) dataSpec.length.coerceAtMost(CHUNK_LENGTH) else 1L
+        if (downloadCache.isCached(mediaId, dataSpec.position, spanLen) ||
+            playerCache.isCached(mediaId, dataSpec.position, spanLen)) {
+          return@Factory dataSpec
+        }
+        throw PlaybackException(
+          "Offline: stream span not cached",
+          YTPlayerUtils.OfflinePlaybackException("No validated internet connection for $mediaId"),
+          PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        )
       }
 
       Timber.tag("MusicService").i("FETCHING STREAM: $mediaId | quality=$lockedQuality")

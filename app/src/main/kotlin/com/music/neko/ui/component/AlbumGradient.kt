@@ -16,12 +16,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.palette.graphics.Palette
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
-import neko.music.app.ui.theme.PlayerColorExtractor
+import neko.music.app.ui.theme.AlbumPaletteCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -38,6 +37,10 @@ fun AlbumGradient(
 
   LaunchedEffect(thumbnailUrl) {
     if (thumbnailUrl != null) {
+      AlbumPaletteCache.get(thumbnailUrl)?.let { cached ->
+        extractedColors = cached.gradientColors
+        return@LaunchedEffect
+      }
       withContext(Dispatchers.IO) {
         try {
           val request =
@@ -50,15 +53,14 @@ fun AlbumGradient(
           val bitmap = result.image?.toBitmap()
 
           if (bitmap != null) {
-            val palette =
-              withContext(Dispatchers.Default) {
-                Palette.from(bitmap).maximumColorCount(8).resizeBitmapArea(100 * 100).generate()
-              }
             val colors =
-              PlayerColorExtractor.extractGradientColors(
-                palette = palette,
-                fallbackColor = fallbackColorInt
-              )
+              withContext(Dispatchers.Default) {
+                AlbumPaletteCache.getOrExtract(
+                  artworkUrl = thumbnailUrl,
+                  bitmap = bitmap,
+                  fallbackColor = fallbackColorInt,
+                ).gradientColors
+              }
             extractedColors = colors
           }
         } catch (e: Exception) {

@@ -2,7 +2,17 @@
 package neko.music.app.utils
 
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.SystemClock
+import android.util.LruCache
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.music.innertube.NewPipeExtractor
 import com.music.innertube.YouTube
 import com.music.innertube.models.YouTubeClient
@@ -21,13 +31,17 @@ import neko.music.app.utils.YTPlayerUtils.STREAM_FALLBACK_CLIENTS
 import neko.music.app.utils.YTPlayerUtils.validateStatus
 import neko.music.app.utils.cipher.CipherDeobfuscator
 import neko.music.app.utils.potoken.PoTokenGenerator
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,23 +86,151 @@ object YTPlayerUtils {
    * playback service. Used by [validateStatus] so the probe and the real request match.
    */
   private const val VALIDATION_CHUNK_LENGTH = 512 * 1024L
-  private const val HOT_STREAM_TTL_MS = 5 * 60 * 1000L
+  private const val PREWARM_CHUNK_BYTES = 256 * 1024L
+  internal const val HOT_STREAM_CACHE_MAX_SIZE = 80
+  internal const val HOT_STREAM_TTL_MS = 35L * 60L * 1000L
+
+  class OfflinePlaybackException(message: String) : IOException(message)
 
   private data class CachedPlayback(
     val data: PlaybackData,
-    val expiresAtMs: Long,
+    val expiresAtElapsedMs: Long,
   )
 
   private val resolverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val hotStreamCache = ConcurrentHashMap<String, CachedPlayback>()
+  private val hotStreamCache = LruCache<String, CachedPlayback>(HOT_STREAM_CACHE_MAX_SIZE)
   private val inFlightResolutions = ConcurrentHashMap<String, Deferred<Result<PlaybackData>>>()
+  private val inFlightPrewarms = ConcurrentHashMap<String, Deferred<Unit>>()
+
+  internal fun isNetworkValidated(connectivityManager: ConnectivityManager): Boolean {
+    val network = connectivityManager.activeNetwork ?: return false
+    val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+  }
+
+  internal fun effectiveMaxKbps(targetMaxKbps: Int, isMetered: Boolean): Int =
+    if (isMetered) targetMaxKbps.coerceAtMost(160) else targetMaxKbps
+
+  internal fun shouldPrewarmBytes(
+    connectivityManager: ConnectivityManager,
+    isDataSaver: Boolean,
+  ): Boolean = !isDataSaver && !connectivityManager.isActiveNetworkMetered
+
+  @OptIn(UnstableApi::class)
+  suspend fun prefetchAndPrewarm(
+    videoId: String,
+    audioQuality: AudioQuality,
+    connectivityManager: ConnectivityManager,
+    playerCache: SimpleCache? = null,
+    isDataSaver: Boolean = false,
+  ) {
+    if (videoId.isBlank() || isDataSaver || !isNetworkValidated(connectivityManager)) return
+
+    val playback =
+      playerResponseForPlayback(
+        videoId = videoId,
+        audioQuality = audioQuality,
+        connectivityManager = connectivityManager,
+      ).getOrNull() ?: return
+
+    if (playerCache == null || !shouldPrewarmBytes(connectivityManager, isDataSaver)) {
+      return
+    }
+
+    if (runCatching { playerCache.isCached(videoId, 0L, PREWARM_CHUNK_BYTES) }.getOrDefault(false)) {
+      return
+    }
+
+    inFlightPrewarms[videoId]?.let { existing ->
+      existing.await()
+      return
+    }
+
+    val deferred = CompletableDeferred<Unit>()
+    val raceWinner = inFlightPrewarms.putIfAbsent(videoId, deferred)
+    if (raceWinner != null) {
+      raceWinner.await()
+      return
+    }
+
+    try {
+      prewarmFirstChunk(videoId, playback, playerCache)
+    } finally {
+      inFlightPrewarms.remove(videoId, deferred)
+      deferred.complete(Unit)
+    }
+  }
+
+  @OptIn(UnstableApi::class)
+  private suspend fun prewarmFirstChunk(
+    videoId: String,
+    playback: PlaybackData,
+    playerCache: SimpleCache,
+  ) {
+    val coroutineJob = currentCoroutineContext()[Job]
+    runCatching {
+      val headers = buildMap {
+        playback.headers?.let { putAll(it) }
+        YouTube.cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+      }
+      val upstreamFactory =
+        OkHttpDataSource.Factory(httpClient).apply {
+          if (headers.isNotEmpty()) {
+            setDefaultRequestProperties(headers)
+          }
+        }
+      val cacheDataSource =
+        CacheDataSource.Factory()
+          .setCache(playerCache)
+          .setUpstreamDataSourceFactory(upstreamFactory)
+          .setCacheWriteDataSinkFactory(
+            androidx.media3.datasource.cache.CacheDataSink.Factory()
+              .setCache(playerCache)
+              .setFragmentSize(Long.MAX_VALUE)
+          )
+          .createDataSourceForDownloading()
+
+      val length =
+        playback.format.contentLength?.takeIf { it > 0L }?.coerceAtMost(PREWARM_CHUNK_BYTES)
+          ?: PREWARM_CHUNK_BYTES
+      val spec =
+        DataSpec.Builder()
+          .setUri(playback.streamUrl)
+          .setKey(videoId)
+          .setPosition(0L)
+          .setLength(length)
+          .build()
+
+      val writer = CacheWriter(cacheDataSource, spec, null, null)
+      val cancellationHandle = coroutineJob?.invokeOnCompletion { writer.cancel() }
+      try {
+        writer.cache()
+      } finally {
+        cancellationHandle?.dispose()
+      }
+    }.onFailure { e ->
+      Timber.tag(TAG).d(e, "Pre-warm chunk skipped for $videoId")
+    }
+  }
+
+  fun evictHotStream(mediaId: String) {
+    val prefix = "${mediaId}_"
+    hotStreamCache.snapshot().keys
+      .filter { it.startsWith(prefix) }
+      .forEach { hotStreamCache.remove(it) }
+  }
 
   fun invalidateStreamUrl(url: String) {
-    hotStreamCache.entries.removeIf { it.value.data.streamUrl == url }
+    hotStreamCache.snapshot().forEach { (key, cached) ->
+      if (cached.data.streamUrl == url) {
+        hotStreamCache.remove(key)
+      }
+    }
   }
 
   fun clearHotStreamCache() {
-    hotStreamCache.clear()
+    hotStreamCache.evictAll()
   }
 
   fun prefetchStream(
@@ -96,11 +238,11 @@ object YTPlayerUtils {
     audioQuality: AudioQuality,
     connectivityManager: ConnectivityManager,
   ) {
-    if (videoId.isBlank()) return
+    if (videoId.isBlank() || !isNetworkValidated(connectivityManager)) return
     val key = cacheKey(videoId, audioQuality)
-    val now = System.currentTimeMillis()
-    val cached = hotStreamCache[key]
-    if (cached != null && cached.expiresAtMs > now) return
+    val now = SystemClock.elapsedRealtime()
+    val cached = hotStreamCache.get(key)
+    if (cached != null && cached.expiresAtElapsedMs > now) return
     if (inFlightResolutions.containsKey(key)) return
 
     resolverScope.launch {
@@ -288,13 +430,17 @@ object YTPlayerUtils {
     connectivityManager: ConnectivityManager,
   ): Result<PlaybackData> {
     val key = cacheKey(videoId, audioQuality)
-    val now = System.currentTimeMillis()
-    hotStreamCache[key]?.let { cached ->
-      if (cached.expiresAtMs > now) {
+    val now = SystemClock.elapsedRealtime()
+    hotStreamCache.get(key)?.let { cached ->
+      if (cached.expiresAtElapsedMs > now) {
         return Result.success(cached.data)
       } else {
-        hotStreamCache.remove(key, cached)
+        hotStreamCache.remove(key)
       }
+    }
+
+    if (!isNetworkValidated(connectivityManager)) {
+      return Result.failure(OfflinePlaybackException("No validated internet connection for $videoId"))
     }
 
     inFlightResolutions[key]?.let { existing ->
@@ -307,14 +453,15 @@ object YTPlayerUtils {
       return raceWinner.await()
     }
 
+    val isMetered = connectivityManager.isActiveNetworkMetered
     val result =
       try {
-        resolvePlaybackUncached(videoId, audioQuality)
+        resolvePlaybackUncached(videoId, audioQuality, isMetered)
           .onSuccess { data ->
             val ttlMs =
               minOf(HOT_STREAM_TTL_MS, data.streamExpiresInSeconds.toLong() * 1000L / 2L)
                 .coerceAtLeast(30_000L)
-            hotStreamCache[key] = CachedPlayback(data, System.currentTimeMillis() + ttlMs)
+            hotStreamCache.put(key, CachedPlayback(data, SystemClock.elapsedRealtime() + ttlMs))
           }
       } finally {
         inFlightResolutions.remove(key, deferred)
@@ -326,6 +473,7 @@ object YTPlayerUtils {
   private suspend fun resolvePlaybackUncached(
     videoId: String,
     audioQuality: AudioQuality,
+    isMetered: Boolean,
   ): Result<PlaybackData> = runCatching {
     val isLoggedIn = !com.music.innertube.YouTube.cookie.isNullOrBlank()
     val targetMaxKbps = if (isLoggedIn || audioQuality.permitsHigh()) {
@@ -333,12 +481,26 @@ object YTPlayerUtils {
     } else {
       audioQuality.maxKbps.coerceAtMost(160)
     }
+    val preferredMaxKbps = effectiveMaxKbps(targetMaxKbps, isMetered)
     val extracted =
-      neko.music.app.utils.InnerTubeXResolver.extract(
-        videoId = videoId,
-        maxKbps = targetMaxKbps,
-        requireM4a = false
-      ) ?: throw Exception("No stream found via InnerTubeXResolver")
+      try {
+        neko.music.app.utils.InnerTubeXResolver.extract(
+          videoId = videoId,
+          maxKbps = preferredMaxKbps,
+          requireM4a = false,
+        )
+      } catch (e: SocketTimeoutException) {
+        Timber.tag(logTag).w(e, "Socket timeout resolving $videoId at ${preferredMaxKbps}kbps; falling back to lower bitrate")
+        neko.music.app.utils.InnerTubeXResolver.extract(
+          videoId = videoId,
+          maxKbps = 128,
+          requireM4a = false,
+        ) ?: neko.music.app.utils.InnerTubeXResolver.extract(
+          videoId = videoId,
+          maxKbps = 128,
+          requireM4a = true,
+        )
+      } ?: throw Exception("No stream found via InnerTubeXResolver")
 
     val realBitrate = extracted.bitrate ?: (extracted.kbps * 1000)
 
@@ -419,9 +581,26 @@ object YTPlayerUtils {
       }
     }
 
+    val isMetered = connectivityManager.isActiveNetworkMetered
     val format =
-      availableFormats.maxByOrNull {
-        it.bitrate * 1 + (if (it.mimeType.startsWith("audio/webm")) 10240 else 0)
+      if (isMetered) {
+        availableFormats.maxByOrNull { fmt ->
+          when (fmt.itag) {
+            250 -> 300_000
+            140 -> 250_000
+            251 -> 150_000
+            else -> if (fmt.bitrate <= 160_000) fmt.bitrate else fmt.bitrate / 2
+          }
+        }
+      } else {
+        availableFormats.maxByOrNull { fmt ->
+          when (fmt.itag) {
+            251 -> 500_000 + fmt.bitrate
+            250 -> 300_000 + fmt.bitrate
+            140 -> 200_000 + fmt.bitrate
+            else -> fmt.bitrate + if (fmt.mimeType.startsWith("audio/webm")) 10240 else 0
+          }
+        }
       }
 
     if (format != null) {
@@ -694,5 +873,6 @@ object YTPlayerUtils {
 
   fun forceRefreshForVideo(videoId: String) {
     Timber.tag(logTag).d("Force refreshing for videoId: $videoId")
+    evictHotStream(videoId)
   }
 }
