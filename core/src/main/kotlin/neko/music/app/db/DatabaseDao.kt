@@ -1823,4 +1823,25 @@ interface DatabaseDao {
     fromTimeStamp: Long,
     toTimeStamp: Long
   ): kotlinx.coroutines.flow.Flow<Long>
+
+  @Query("SELECT * FROM spotify_track_match WHERE spotifyTrackId = :spotifyTrackId LIMIT 1")
+  suspend fun getSpotifyTrackMatch(
+    spotifyTrackId: String
+  ): neko.music.app.db.entities.SpotifyTrackMatchEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertSpotifyTrackMatchRaw(
+    match: neko.music.app.db.entities.SpotifyTrackMatchEntity
+  )
+
+  @Transaction
+  suspend fun upsertSpotifyTrackMatch(
+    match: neko.music.app.db.entities.SpotifyTrackMatchEntity
+  ) {
+    val existing = getSpotifyTrackMatch(match.spotifyTrackId)
+    if (existing?.isUserVerified == true && !match.isUserVerified) {
+      return
+    }
+    upsertSpotifyTrackMatchRaw(match)
+  }
 }

@@ -22,6 +22,7 @@ import neko.music.app.constants.SpotifySpKeyKey
 import neko.music.app.db.MusicDatabase
 import neko.music.app.db.entities.PlaylistEntity
 import neko.music.app.db.entities.PlaylistSongMap
+import neko.music.app.db.entities.SpotifyTrackMatchEntity
 import neko.music.app.models.MediaMetadata
 import neko.music.app.models.toMediaMetadata
 import neko.music.app.spotify.Spotify
@@ -48,6 +49,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -276,17 +278,20 @@ constructor(
       val finalTracks = ArrayList<MediaMetadata>()
 
       for ((index, track) in remoteTracks.withIndex()) {
+        val dbMatch =
+          if (track.id.isNotBlank()) database.getSpotifyTrackMatch(track.id) else null
         val existing =
-          existingSongs.find {
-            SpotifyMapper.matchScore(
-              spotifyTitle = track.name,
-              spotifyArtist = track.artists.joinToString(" ") { it.name },
-              spotifyDurationMs = track.durationMs,
-              candidateTitle = it.song.song.title,
-              candidateArtist = it.song.artists.joinToString(" ") { it.name },
-              candidateDurationSec = it.song.song.duration
-            ) > 80.0
-          }
+          (dbMatch?.let { match -> existingSongs.find { it.song.id == match.videoId } })
+            ?: existingSongs.find {
+              SpotifyMapper.matchScore(
+                spotifyTitle = track.name,
+                spotifyArtist = track.artists.joinToString(" ") { it.name },
+                spotifyDurationMs = track.durationMs,
+                candidateTitle = it.song.song.title,
+                candidateArtist = it.song.artists.joinToString(" ") { it.name },
+                candidateDurationSec = it.song.song.duration
+              ) >= 0.80
+            }
 
         if (existing != null) {
           finalTracks.add(existing.song.toMediaMetadata())
@@ -494,35 +499,76 @@ constructor(
       return MatchedTrack(index = index, metadata = cached)
     }
 
-    delay(SEARCH_THROTTLE_MS)
-    val searchResult =
-      YouTube.search(
-          query = SpotifyMapper.buildSearchQuery(track),
-          filter = YouTube.SearchFilter.FILTER_SONG,
-        )
-        .getOrElse { error ->
-          if (error is CancellationException) {
-            throw error
-          }
-          return null
-        }
-    val candidates = searchResult.items.filterIsInstance<SongItem>().distinctBy { it.id }
+    if (track.id.isNotBlank()) {
+      database.getSpotifyTrackMatch(track.id)?.let { dbMatch ->
+        val existingSong = database.song(dbMatch.videoId).firstOrNull()
+        val metadata =
+          existingSong?.toMediaMetadata()
+            ?: MediaMetadata(
+              id = dbMatch.videoId,
+              title = dbMatch.matchedTitle,
+              artists =
+                dbMatch.matchedArtist
+                  .split(", ")
+                  .filter { it.isNotBlank() }
+                  .map { MediaMetadata.Artist(id = null, name = it) },
+              duration = (track.durationMs / 1000).coerceAtLeast(0),
+              thumbnailUrl = SpotifyMapper.getTrackThumbnail(track),
+              explicit = track.explicit,
+            )
+        sessionMatchCache.putIfAbsent(cacheKey, metadata)
+        return MatchedTrack(index = index, metadata = metadata)
+      }
+    }
+
+    val isrcBest =
+      SpotifyMapper.buildIsrcQuery(track)?.let { isrcQuery ->
+        delay(SEARCH_THROTTLE_MS)
+        val isrcResult =
+          YouTube.search(
+              query = isrcQuery,
+              filter = YouTube.SearchFilter.FILTER_SONG,
+            )
+            .getOrElse { error ->
+              if (error is CancellationException) throw error
+              null
+            }
+        val isrcCandidates = isrcResult?.items?.filterIsInstance<SongItem>().orEmpty().distinctBy { it.id }
+        mapperMutex.withLock { SpotifyMapper.selectBestMatch(isrcCandidates, track) }
+      }
 
     val best =
-      mapperMutex.withLock {
-        candidates.maxByOrNull { candidate ->
-          SpotifyMapper.matchScore(
-            spotifyTitle = track.name,
-            spotifyArtist = track.artists.joinToString(" ") { it.name },
-            spotifyDurationMs = track.durationMs,
-            candidateTitle = candidate.title,
-            candidateArtist = candidate.artists.joinToString(" ") { it.name },
-            candidateDurationSec = candidate.duration,
-          )
+      isrcBest
+        ?: run {
+          delay(SEARCH_THROTTLE_MS)
+          val searchResult =
+            YouTube.search(
+                query = SpotifyMapper.buildSearchQuery(track),
+                filter = YouTube.SearchFilter.FILTER_SONG,
+              )
+              .getOrElse { error ->
+                if (error is CancellationException) {
+                  throw error
+                }
+                return null
+              }
+          val candidates = searchResult.items.filterIsInstance<SongItem>().distinctBy { it.id }
+          mapperMutex.withLock { SpotifyMapper.selectBestMatch(candidates, track) }
         }
-      } ?: return null
+        ?: return null
 
     val metadata = best.toMediaMetadata()
+    if (track.id.isNotBlank()) {
+      database.upsertSpotifyTrackMatch(
+        SpotifyTrackMatchEntity(
+          spotifyTrackId = track.id,
+          videoId = best.id,
+          matchedTitle = best.title,
+          matchedArtist = best.artists.joinToString(", ") { it.name },
+          isUserVerified = false,
+        )
+      )
+    }
     sessionMatchCache.putIfAbsent(cacheKey, metadata)
     return MatchedTrack(index = index, metadata = metadata)
   }
