@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-### Upcoming Changes
-- **Accurate Spotify Track Matching & Persistent Cache:** Modeled Spotify ISRC (`external_ids.isrc`) with ISRC-first InnerTube search, unified `SpotifyMapper` scoring (preserving version modifiers like `remix`, `live`, `slowed`, `reverb`, `acoustic`, and `cover` while penalizing unwanted mismatches and enforcing a minimum confidence threshold), fixed the `syncPlaylist` score-scale bug (`> 80.0` → `>= 0.80`), and added a persistent `SpotifyTrackMatchEntity` Room table (DB v49) shared by playback and import.
+## [0.4.1] - 2026-12-17
+
+Playback responsiveness, stream resilience, Spotify track matching, and UI scroll smoothness update.
+
+### Added
+- **Accurate Spotify Track Matching & Persistent Cache:** Modeled Spotify ISRC (`external_ids.isrc`) with ISRC-first InnerTube search, unified `SpotifyMapper` scoring (preserving version modifiers like `remix`, `live`, `slowed`, `reverb`, `acoustic`, and `cover` while penalizing unwanted mismatches and enforcing a minimum confidence threshold), and added a persistent `SpotifyTrackMatchEntity` Room table (DB v49) shared by playback and import.
+
+### Improved
 - **Instant Playback & First-Chunk Pre-Warm:** Added 256 KB `playerCache` first-chunk pre-warming for Hero Carousel tracks (respecting Data Saver and metered network settings), eager ViewModel-level Hero Carousel prefetching with neighbor coverage, and touch-down (`PointerEventPass.Initial`) stream resolution prefetching on Home song cards.
 - **Stream Resilience & Network Handoffs:** Added automatic HTTP 403 recovery with per-track retry limits (`2` max), bounded `hotStreamCache` (`80` entries, 35-minute TTL), metered/timeout bitrate fallback (`251` -> `250`/`140`), and `NET_CAPABILITY_VALIDATED` offline span protection for partial caches.
 - **Compose UI & Scroll Smoothness:** Added stable `contentType` across Home lazy lists, isolated high-frequency playback position polling to leaf seekbar and elapsed-time composables, added a 64-entry `LruCache` for album palette extraction, and constrained Home Coil thumbnail decode sizes.
+
+### Fixed
+- **Spotify Playlist Sync Reuse:** Fixed the `syncPlaylist` score-scale bug (`> 80.0` → `>= 0.80`) so existing matched tracks are reused properly.
 - **Library Scroll Restoration:** Eliminated Frame-1 DataStore preference fallback flashes via an in-memory preference cache and hoisted `LibraryScreen` / `LibraryMixScreen` preferences into `LibraryMixViewModel`, preserving exact scroll positions when returning from detail screens.
+
+### Changed
+- **Version Bump & Static APK Naming:** Bumped version to `0.4.1` (`versionCode = 14`) and standardized release APK filenames (`NekoMusic_Universal.apk` and `NekoMusic_ARM64.apk`).
 
 ---
 
