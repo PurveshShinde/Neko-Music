@@ -134,8 +134,8 @@ jobs:
         run: |
           mkdir -p "$HOME/.gradle"
           cat << 'EOF' > "$HOME/.gradle/gradle.properties"
-          org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -XX:+ParallelRefProcEnabled -Dfile.encoding=UTF-8
-          kotlin.daemon.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC
+          org.gradle.jvmargs=-Xmx2560m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC -XX:+ParallelRefProcEnabled -Dfile.encoding=UTF-8
+          kotlin.daemon.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC
           org.gradle.parallel=false
           org.gradle.vfs.watch=false
           EOF
@@ -241,25 +241,48 @@ jobs:
       - name: Prepare Release Assets and Notes
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ needs.detect_version.outputs.version_name }}
         run: |
           set -euo pipefail
-          TAG="v${{ needs.detect_version.outputs.version_name }}"
+          TAG="v${VERSION_NAME}"
           mkdir -p dist
 
           cp app/build/outputs/apk/arm64Foss/release/app-arm64-foss-release.apk "dist/NekoMusic_ARM64.apk"
           cp app/build/outputs/apk/universalFoss/release/app-universal-foss-release.apk "dist/NekoMusic_Universal.apk"
 
+          ARM64_SHA256=$(sha256sum "dist/NekoMusic_ARM64.apk" | awk '{print $1}')
+          UNIVERSAL_SHA256=$(sha256sum "dist/NekoMusic_Universal.apk" | awk '{print $1}')
+
+          CHANGELOG_BODY=$(python3 - <<'PY'
+          import os, re
+          version = os.environ["VERSION_NAME"]
+          with open("CHANGELOG.md", encoding="utf-8") as f:
+              text = f.read()
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=\n---|\n## \[|\Z)", re.MULTILINE | re.DOTALL)
+          m = pattern.search(text)
+          if m:
+              print(m.group(1).strip())
+          PY
+          )
+
           {
-            echo "## Neko Music ${TAG}"
+            echo "## What's Changed in Neko Music ${TAG}"
             echo ""
-            gh api "repos/${{ github.repository }}/releases/generate-notes" \
-              -f tag_name="$TAG" \
-              -f target_commitish="${{ github.sha }}" \
-              --jq '.body' || true
+            if [ -n "$CHANGELOG_BODY" ]; then
+              printf '%s\n' "$CHANGELOG_BODY"
+            else
+              gh api "repos/${{ github.repository }}/releases/generate-notes" \
+                -f tag_name="$TAG" \
+                -f target_commitish="${{ github.sha }}" \
+                --jq '.body' || true
+            fi
             echo ""
             echo "### Downloads"
-            echo "- \`NekoMusic_ARM64.apk\` — Recommended for most modern Android devices (\`arm64-v8a\`)."
-            echo "- \`NekoMusic_Universal.apk\` — Universal APK for all supported architectures."
+            echo ""
+            echo "| Architecture | Package | Checksum (SHA-256) |"
+            echo "|---|---|---|"
+            echo "| ARM64 (\`arm64-v8a\`) | \`NekoMusic_ARM64.apk\` | \`${ARM64_SHA256}\` |"
+            echo "| Universal | \`NekoMusic_Universal.apk\` | \`${UNIVERSAL_SHA256}\` |"
           } > dist/release-notes.md
 
           if [ ! -s dist/release-notes.md ]; then

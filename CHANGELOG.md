@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+### Upcoming Changes
+- **Updater UI & Release Notes:** Removed the redundant `Downloads` section/buttons from the Update Available dialog and updated the release workflow to publish `CHANGELOG.md` release notes with a SHA-256 checksum table.
+
+---
+
 ## [0.4.1] - 2026-12-17
 
 Playback responsiveness, stream resilience, Spotify track matching, and UI scroll smoothness update.

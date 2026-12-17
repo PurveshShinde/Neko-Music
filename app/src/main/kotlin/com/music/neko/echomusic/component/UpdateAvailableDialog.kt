@@ -25,7 +25,6 @@ import java.io.File
 import neko.music.app.echomusic.updater.ChangelogSection
 import neko.music.app.echomusic.updater.ContributorsSection
 import neko.music.app.echomusic.updater.MaintainerSection
-import neko.music.app.echomusic.updater.MobileReleaseDownloadsSection
 import neko.music.app.echomusic.updater.ReleaseDownloadAsset
 import neko.music.app.echomusic.updater.buildCategorizedReleaseNotes
 import neko.music.app.echomusic.updater.downloadmanager.CustomDownloadManager
@@ -290,21 +289,6 @@ fun UpdateAvailableDialog(
               )
               MaintainerSection()
             }
-          }
-        }
-
-        if ((downloadState == UpdateDownloadState.Idle || downloadState == UpdateDownloadState.Error) &&
-          downloadAssets.isNotEmpty()
-        ) {
-          Surface(
-            shape = blockShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-          ) {
-            MobileReleaseDownloadsSection(
-              assets = downloadAssets,
-              releaseUrl = neko.music.app.config.NekoUpdateConfig.releasePageUrl(version),
-              modifier = Modifier.padding(12.dp),
-            )
           }
         }
 
