@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ### Upcoming Changes
+- **Automix Battery & Thermal Guards:** Skipped look-ahead beat analysis on Battery Saver, low battery (`<= 15%` unplugged), metered networks, and severe thermal states, and cancelled in-flight beat analysis jobs immediately when Automix is disabled or the playback service stops.
+- **Update Settings Skeleton UI & Updater Fixes:** Added a shimmer skeleton loader for the "What's New" card in Update Settings, fixed `NekoUpdateConfig.releaseApkUrl` fallback to target `NekoMusic_ARM64.apk` / `NekoMusic_Universal.apk`, and filtered `### Downloads` / SHA-256 Markdown tables from in-app *What's New* views.
 - **Updater UI & Release Notes:** Removed the redundant `Downloads` section/buttons from the Update Available dialog and updated the release workflow to publish `CHANGELOG.md` release notes with a SHA-256 checksum table.
 
 ---

@@ -117,11 +117,14 @@ fun parseMarkdownToSections(markdown: String): Pair<String?, List<ChangelogSecti
   var currentSectionTitle: String? = null
   val currentItems = mutableListOf<String>()
   var hadBlankLine = false
+  var inIgnoredDownloadsSection = false
 
   fun flushSection() {
     val title = currentSectionTitle
-    if (title != null && currentItems.isNotEmpty()) {
+    if (title != null && currentItems.isNotEmpty() && !title.equals("Downloads", ignoreCase = true)) {
       sections.add(ChangelogSection(title, currentItems.toList()))
+      currentItems.clear()
+    } else {
       currentItems.clear()
     }
   }
@@ -131,7 +134,8 @@ fun parseMarkdownToSections(markdown: String): Pair<String?, List<ChangelogSecti
     if (line.isEmpty()) {
       hadBlankLine = true
       if (
-        currentSectionTitle == null &&
+        !inIgnoredDownloadsSection &&
+          currentSectionTitle == null &&
           descriptionLines.isNotEmpty() &&
           descriptionLines.last().isNotEmpty()
       ) {
@@ -158,8 +162,26 @@ fun parseMarkdownToSections(markdown: String): Pair<String?, List<ChangelogSecti
     if (headingMatch != null) {
       flushSection()
       val cleanTitle = headingMatch.groupValues[1].trim()
-      currentSectionTitle = cleanTitle
+      if (cleanTitle.startsWith("What's Changed in Neko Music", ignoreCase = true)) {
+        currentSectionTitle = null
+        inIgnoredDownloadsSection = false
+      } else if (cleanTitle.equals("Downloads", ignoreCase = true)) {
+        currentSectionTitle = cleanTitle
+        inIgnoredDownloadsSection = true
+      } else {
+        currentSectionTitle = cleanTitle
+        inIgnoredDownloadsSection = false
+      }
       hadBlankLine = false
+      continue
+    }
+
+    if (inIgnoredDownloadsSection) {
+      continue
+    }
+
+    // Skip markdown table rows (e.g. checksum tables) so they don't render as raw pipe bullets
+    if (line.startsWith("|") && line.endsWith("|")) {
       continue
     }
 

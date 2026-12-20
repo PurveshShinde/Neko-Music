@@ -45,8 +45,17 @@ object NekoUpdateConfig {
   val SERVER_JSON_URL: String
     get() = "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/refs/heads/main/app/server.json"
 
-  fun releaseApkUrl(version: String): String =
-    "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$version/nekomusic.apk"
+  fun releaseApkUrl(version: String): String {
+    val isArm64 =
+      runCatching {
+        android.os.Build.SUPPORTED_ABIS.orEmpty().any {
+          it.contains("arm64", ignoreCase = true) || it.contains("aarch64", ignoreCase = true)
+        }
+      }.getOrDefault(false)
+    val apkName = if (isArm64) "NekoMusic_ARM64.apk" else "NekoMusic_Universal.apk"
+    val tag = if (version.startsWith("v", ignoreCase = true)) version else "v$version"
+    return "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/$apkName"
+  }
 
   fun releasePageUrl(tag: String): String =
     if (isConfigured && tag.isNotBlank()) "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$tag"

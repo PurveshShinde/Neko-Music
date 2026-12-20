@@ -48,6 +48,8 @@ import kotlinx.coroutines.launch
 import neko.music.app.ui.component.IconButton
 import neko.music.app.ui.component.Material3SettingsGroup
 import neko.music.app.ui.component.Material3SettingsItem
+import neko.music.app.ui.component.shimmer.ShimmerHost
+import neko.music.app.ui.component.shimmer.TextPlaceholder
 import neko.music.app.ui.utils.backToMain
 import neko.music.app.ui.utils.parseMarkdownToSections
 import neko.music.app.ui.utils.parseSimpleMarkdown
@@ -92,6 +94,9 @@ fun UpdateSettings(
   var updateApkUrl by remember { mutableStateOf<String?>(null) }
   var updateSize by remember { mutableStateOf<String?>(null) }
   var releaseNotes by remember { mutableStateOf<String?>(null) }
+  var isLoadingReleaseNotes by remember {
+    mutableStateOf(neko.music.app.config.NekoUpdateConfig.isConfigured)
+  }
   var releaseDownloadAssets by remember {
     mutableStateOf<List<neko.music.app.echomusic.updater.ReleaseDownloadAsset>>(emptyList())
   }
@@ -163,6 +168,9 @@ fun UpdateSettings(
             }.trim().ifBlank { null }
         }
       }
+      isLoadingReleaseNotes = false
+    } else {
+      isLoadingReleaseNotes = false
     }
   }
 
@@ -270,6 +278,38 @@ fun UpdateSettings(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
     )
+
+    if (isLoadingReleaseNotes && releaseNotes == null) {
+      neko.music.app.ui.component.PreferenceGroupTitle(title = "What's New")
+      androidx.compose.material3.Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+        colors =
+          androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+          ),
+        elevation = androidx.compose.material3.CardDefaults.cardElevation(defaultElevation = 0.dp)
+      ) {
+        ShimmerHost(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+          TextPlaceholder(height = 18.dp, modifier = Modifier.fillMaxWidth(0.75f))
+          Spacer(modifier = Modifier.height(14.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.35f))
+          Spacer(modifier = Modifier.height(8.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.95f))
+          Spacer(modifier = Modifier.height(6.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.88f))
+          Spacer(modifier = Modifier.height(6.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.92f))
+          Spacer(modifier = Modifier.height(14.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.3f))
+          Spacer(modifier = Modifier.height(8.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.9f))
+          Spacer(modifier = Modifier.height(6.dp))
+          TextPlaceholder(height = 14.dp, modifier = Modifier.fillMaxWidth(0.82f))
+        }
+      }
+      Spacer(modifier = Modifier.height(16.dp))
+    }
 
     releaseNotes?.let { notes ->
       neko.music.app.ui.component.PreferenceGroupTitle(title = "What's New")

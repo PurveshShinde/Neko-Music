@@ -1123,6 +1123,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
           crossfadeTriggerJob = null
           activeAutomixPlan = null
           automixDebugInfo.value = null
+          cancelAllBeatAnalysisJobs()
           scheduleCrossfade()
         }
       }
@@ -4799,6 +4800,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
   }
 
   override fun onDestroy() {
+    cancelAllBeatAnalysisJobs()
     isRunning = false
     savePodcastPosition()
     crossfadeTriggerJob?.cancel()
@@ -5348,7 +5350,35 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
    * Queue lookahead: analyze the next few upcoming tracks while the current one plays, so beat data
    * is ready by the time their transition is planned.
    */
+  private fun cancelAllBeatAnalysisJobs() {
+    synchronized(beatAnalysisJobs) {
+      beatAnalysisJobs.values.forEach { it.job.cancel() }
+      beatAnalysisJobs.clear()
+    }
+  }
+
+  private fun isLookaheadAnalysisAllowed(): Boolean {
+    if (!automixEnabled) return false
+    if (runCatching { connectivityManager.isActiveNetworkMetered }.getOrDefault(false)) return false
+    val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+    if (pm?.isPowerSaveMode == true) return false
+    if (
+      android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+        pm != null &&
+        pm.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+    ) {
+      return false
+    }
+    val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+    if (bm != null && !bm.isCharging) {
+      val level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+      if (level in 1..15) return false
+    }
+    return true
+  }
+
   private fun analyzeUpcomingTracks() {
+    if (!isLookaheadAnalysisAllowed()) return
     val timeline = player.currentTimeline
     if (timeline.isEmpty) return
     // Skip the immediate next item: the transition planner already enqueues it
@@ -5434,6 +5464,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     val analysisContext = coroutineContext
     fun timedOutOrCancelled(): Boolean =
       !analysisContext.isActive ||
+        !automixEnabled ||
         android.os.SystemClock.elapsedRealtime() - startedAt > beatAnalysisTimeoutMs(priority)
     if (mediaId.isLocalMediaId()) {
       result =
