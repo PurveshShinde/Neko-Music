@@ -8,8 +8,9 @@
   <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4.svg?style=flat&logo=android&logoColor=white" alt="Compose"></a>
   <a href="https://developer.android.com/media/media3"><img src="https://img.shields.io/badge/AndroidX-Media3%20ExoPlayer-3DDC84.svg?style=flat&logo=android&logoColor=white" alt="Media3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat" alt="GPL-3.0 License"></a>
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/total?style=flat&logo=github&label=Downloads&color=10B981&labelColor=1F2937" alt="Total Downloads"></a>
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/latest/total?style=flat&logo=github&label=Latest%20Release&color=0EA5E9&labelColor=1F2937" alt="Latest Release Downloads"></a>
+  <br />
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/total?style=flat&logo=github&label=Total%20Downloads&color=10B981&labelColor=1F2937" alt="Total Downloads"></a>
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/latest/total?style=flat&logo=github&label=Latest%20Downloads&color=0EA5E9&labelColor=1F2937" alt="Latest Downloads"></a>
   <a href="https://buymeacoffee.com/purvesh.dev"><img src="https://img.shields.io/badge/Buy_Me_A_Coffee-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me A Coffee"></a>
 </p>
 
@@ -33,7 +34,7 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
   <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest/download/NekoMusic_ARM64.apk">
     <img src="https://img.shields.io/badge/Direct_Download-ARM64_APK-blue?style=for-the-badge&logo=android&logoColor=white" alt="Direct Download ARM64 APK" />
   </a>
-  &nbsp;&nbsp;
+  <br />
   <a href="https://github.com/PurveshShinde/Neko-Music/releases/latest">
     <img src="https://img.shields.io/badge/All_Releases-GitHub-24292e?style=for-the-badge&logo=github&logoColor=white" alt="All Releases" />
   </a>
