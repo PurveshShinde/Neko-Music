@@ -9,7 +9,7 @@
   <a href="https://developer.android.com/media/media3"><img src="https://img.shields.io/badge/AndroidX-Media3%20ExoPlayer-3DDC84.svg?style=flat&logo=android&logoColor=white" alt="Media3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat" alt="GPL-3.0 License"></a>
   <br />
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/total?style=flat&logo=github&label=Total%20Downloads&color=10B981&labelColor=1F2937" alt="Total Downloads"></a>
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/total?style=flat&logo=github&label=Total%20Downloads&color=10B981&labelColor=1F2937&cacheSeconds=300" alt="Total Downloads"></a>
   <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/latest/total?sort=semver&style=flat&logo=github&label=Latest%20Downloads&color=0EA5E9&labelColor=1F2937" alt="Latest Downloads"></a>
   <a href="https://buymeacoffee.com/purvesh.dev"><img src="https://img.shields.io/badge/Buy_Me_A_Coffee-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me A Coffee"></a>
 </p>
