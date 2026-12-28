@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg?style=flat" alt="GPL-3.0 License"></a>
   <br />
   <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/total?style=flat&logo=github&label=Total%20Downloads&color=10B981&labelColor=1F2937&cacheSeconds=300" alt="Total Downloads"></a>
-  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/latest/total?sort=semver&style=flat&logo=github&label=Latest%20Downloads&color=0EA5E9&labelColor=1F2937" alt="Latest Downloads"></a>
+  <a href="https://github.com/PurveshShinde/Neko-Music/releases"><img src="https://img.shields.io/github/downloads/PurveshShinde/Neko-Music/latest/total?style=flat&logo=github&label=Latest%20Downloads&color=0EA5E9&labelColor=1F2937&cacheSeconds=300" alt="Latest Downloads"></a>
   <a href="https://buymeacoffee.com/purvesh.dev"><img src="https://img.shields.io/badge/Buy_Me_A_Coffee-FFDD00?style=flat&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me A Coffee"></a>
 </p>
 
@@ -42,8 +42,8 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 
 > 💡 **Which one should you download?**
 >
-> - **Universal APK** *(~59 MB)*: Works on **any** Android device (ARM64, ARMv7, x86, x86_64), including older smartphones, emulators, and Android TV boxes. Choose this if you are unsure which processor your device uses!
-> - **ARM64 APK** *(Recommended, ~30 MB)*: Optimized for all modern 64-bit Android phones and tablets (e.g., Samsung Galaxy S/A series, Google Pixel, Xiaomi, OnePlus, Nothing Phone). Smaller download size with native 64-bit performance.
+> - **Universal APK** *(56.1 MB)*: Works on **any** Android device (ARM64, ARMv7, x86, x86_64), including older smartphones, emulators, and Android TV boxes. Choose this if you are unsure which processor your device uses!
+> - **ARM64 APK** *(Recommended, 25.6 MB)*: Optimized for all modern 64-bit Android phones and tablets (e.g., Samsung Galaxy S/A series, Google Pixel, Xiaomi, OnePlus, Nothing Phone). Smaller download size with native 64-bit performance.
 >
 > All releases are also available on the **[GitHub Releases](https://github.com/PurveshShinde/Neko-Music/releases/latest)** page. For prerequisites, SDK/NDK configuration, signing keys, and building from source, see **[SETUP.md](SETUP.md)** and **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
