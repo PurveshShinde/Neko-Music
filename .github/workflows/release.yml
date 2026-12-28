@@ -20,6 +20,7 @@ jobs:
       should_release: ${{ steps.check.outputs.should_release }}
       version_name: ${{ steps.check.outputs.version_name }}
       version_code: ${{ steps.check.outputs.version_code }}
+      previous_version_name: ${{ steps.check.outputs.previous_version_name }}
 
     steps:
       - name: Checkout Repository History
@@ -104,6 +105,7 @@ jobs:
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
+          echo "previous_version_name=${OLD_NAME}" >> "$GITHUB_OUTPUT"
 
   release:
     name: Build, Verify & Publish Release
@@ -242,6 +244,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ needs.detect_version.outputs.version_name }}
+          PREVIOUS_VERSION_NAME: ${{ needs.detect_version.outputs.previous_version_name }}
         run: |
           set -euo pipefail
           TAG="v${VERSION_NAME}"
@@ -252,6 +255,8 @@ jobs:
 
           ARM64_SHA256=$(sha256sum "dist/NekoMusic_ARM64.apk" | awk '{print $1}')
           UNIVERSAL_SHA256=$(sha256sum "dist/NekoMusic_Universal.apk" | awk '{print $1}')
+          ARM64_SIZE=$(awk -v bytes="$(stat -c%s 'dist/NekoMusic_ARM64.apk')" 'BEGIN {printf "%.1f MB", bytes / 1048576}')
+          UNIVERSAL_SIZE=$(awk -v bytes="$(stat -c%s 'dist/NekoMusic_Universal.apk')" 'BEGIN {printf "%.1f MB", bytes / 1048576}')
 
           CHANGELOG_BODY=$(python3 - <<'PY'
           import os, re
@@ -266,7 +271,7 @@ jobs:
           )
 
           {
-            echo "## What's Changed in Neko Music ${TAG}"
+            echo "## What's New in Neko Music ${TAG}"
             echo ""
             if [ -n "$CHANGELOG_BODY" ]; then
               printf '%s\n' "$CHANGELOG_BODY"
@@ -279,10 +284,15 @@ jobs:
             echo ""
             echo "### Downloads"
             echo ""
-            echo "| Architecture | Package | Checksum (SHA-256) |"
-            echo "|---|---|---|"
-            echo "| ARM64 (\`arm64-v8a\`) | \`NekoMusic_ARM64.apk\` | \`${ARM64_SHA256}\` |"
-            echo "| Universal | \`NekoMusic_Universal.apk\` | \`${UNIVERSAL_SHA256}\` |"
+            echo "| Architecture | APK Name | Size | Recommended For | Checksum (SHA-256) |"
+            echo "|---|---|---|---|---|"
+            echo "| ARM64 (Recommended) | \`NekoMusic_ARM64.apk\` | ${ARM64_SIZE} | Modern 64-bit Android smartphones & tablets (\`arm64-v8a\`) | \`${ARM64_SHA256}\` |"
+            echo "| Universal | \`NekoMusic_Universal.apk\` | ${UNIVERSAL_SIZE} | All devices, older 32-bit hardware & emulators | \`${UNIVERSAL_SHA256}\` |"
+            if [ -n "${PREVIOUS_VERSION_NAME:-}" ]; then
+              echo ""
+              echo "> [!NOTE]"
+              echo "> **Seamless In-Place Update:** This release is signed with the official v2 release key matching \`v${PREVIOUS_VERSION_NAME}\`. You can install it directly over your existing installation without uninstalling or losing your playlists, favorites, and settings."
+            fi
           } > dist/release-notes.md
 
           if [ ! -s dist/release-notes.md ]; then
