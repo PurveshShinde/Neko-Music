@@ -42,8 +42,8 @@ Operating directly with YouTube Music via the InnerTube API, Neko Music provides
 
 > 💡 **Which one should you download?**
 >
-> - **Universal APK** *(56.1 MB)*: Works on **any** Android device (ARM64, ARMv7, x86, x86_64), including older smartphones, emulators, and Android TV boxes. Choose this if you are unsure which processor your device uses!
-> - **ARM64 APK** *(Recommended, 25.6 MB)*: Optimized for all modern 64-bit Android phones and tablets (e.g., Samsung Galaxy S/A series, Google Pixel, Xiaomi, OnePlus, Nothing Phone). Smaller download size with native 64-bit performance.
+> - **Universal APK** *(Recommended, ~56 MB)*: Works on **all supported Android architectures** (ARM64, ARMv7, x86, x86_64), including older smartphones, emulators, and Android TV boxes. Choose this if you're unsure which processor your device uses.
+> - **ARM64 APK** *(~26 MB)*: Smaller download optimized for modern 64-bit Android phones and tablets. Choose this if your device supports ARM64.
 >
 > All releases are also available on the **[GitHub Releases](https://github.com/PurveshShinde/Neko-Music/releases/latest)** page. For prerequisites, SDK/NDK configuration, signing keys, and building from source, see **[SETUP.md](SETUP.md)** and **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
