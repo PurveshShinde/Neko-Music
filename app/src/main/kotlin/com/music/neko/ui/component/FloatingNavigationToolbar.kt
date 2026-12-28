@@ -2,6 +2,7 @@
 
 package neko.music.app.ui.component
 
+import neko.music.app.ui.seasonal.trackSnowCapsule
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColor
@@ -153,7 +154,10 @@ fun FloatingNavigationToolbar(
 
     HorizontalFloatingToolbar(
       expanded = true,
-      modifier = Modifier.widthIn(max = 480.dp).then(toolbarModifier),
+      modifier =
+        Modifier.widthIn(max = 480.dp)
+          .then(toolbarModifier)
+          .trackSnowCapsule(capsuleId = "nav_capsule", cornerRadiusDp = 32.dp),
       colors = toolbarColors,
       scrollBehavior = scrollBehavior,
     ) {

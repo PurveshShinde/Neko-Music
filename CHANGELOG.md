@@ -7,10 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-### Upcoming Changes
+## [0.5.0] - 2026-12-28
+
+New Year 2027 countdown & celebration, seasonal winter snowfall, Lyrics Search (Beta), Material You updater polish, and In-App Library search fixes.
+
+### Added
+- **New Year 2027 Live Countdown & Midnight Celebration:** Added a dynamic split-flap Home banner counting down in real time to midnight on January 1, 2027, followed by a once-only full-screen Midnight Celebration with procedural fireworks and snowfall once the timer hits zero.
+- **Winter Snowfall Experience:** Gentle seasonal snowfall is enabled by default through winter, drifting softly across the interface and collecting lightly along your floating navigation bar and mini-player. *(Hint: Try scooping and rolling the snow gathered along those capsules together for a little hidden winter friend — and give it a tap once you build one!)*
+  - **How to Disable:** If you prefer a minimal look, you can toggle snowfall off anytime in **Settings → Appearance → Seasonal snowfall**.
+- **Lyrics Search (Beta):** Added a 3rd search mode (**Global → Library → Lyrics**) so you can switch directly between Global discovery, In-App Library, and Lyrics Search—matching saved lyrics offline and lyric phrases online with highlighted snippet previews.
+
+### Improved
+- **Material You Squiggly Download Progress Bar:** Replaced the plain update progress bar in the in-app Update Available dialog with an animated Material You wavy progress indicator (`NekoSquigglyProgressIndicator`) and smooth monotonic download progress updates.
 - **Automix Battery & Thermal Guards:** Skipped look-ahead beat analysis on Battery Saver, low battery (`<= 15%` unplugged), metered networks, and severe thermal states, and cancelled in-flight beat analysis jobs immediately when Automix is disabled or the playback service stops.
-- **Update Settings Skeleton UI & Updater Fixes:** Added a shimmer skeleton loader for the "What's New" card in Update Settings, fixed `NekoUpdateConfig.releaseApkUrl` fallback to target `NekoMusic_ARM64.apk` / `NekoMusic_Universal.apk`, and filtered `### Downloads` / SHA-256 Markdown tables from in-app *What's New* views.
-- **Updater UI & Release Notes:** Removed the redundant `Downloads` section/buttons from the Update Available dialog and updated the release workflow to publish `CHANGELOG.md` release notes with a SHA-256 checksum table.
+- **Update Settings Skeleton UI & Updater Polish:** Added a shimmer skeleton loader for the "What's New" card in Update Settings, removed the redundant `Downloads` section from the Update Available dialog, filtered `### Downloads` / SHA-256 Markdown tables from in-app *What's New* views, and published `CHANGELOG.md` notes + SHA-256 checksums in release notes.
+
+### Fixed
+- **In-App Library Search & Search History:** Fixed in-app Library search to find songs, artists, and albums from all in-app playlists (including playlists imported from Spotify) as well as matching songs by artist and album names, fixed Enter/Voice search staying inside Library search when selected, and ensured search queries save reliably to Search History.
+- **Updater APK Fallback URL:** Fixed `NekoUpdateConfig.releaseApkUrl` fallback to target `NekoMusic_ARM64.apk` / `NekoMusic_Universal.apk`.
+
+### Changed
+- **Version Bump:** Bumped version to `0.5.0` (`versionCode = 15`).
 
 ---
 

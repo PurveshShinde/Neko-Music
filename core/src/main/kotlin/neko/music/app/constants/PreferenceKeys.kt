@@ -561,13 +561,15 @@ val CanvasThumbnailAnimationKey = booleanPreferencesKey("canvasThumbnailAnimatio
 val SwipeSensitivityKey = floatPreferencesKey("swipeSensitivity")
 
 enum class SearchSource {
+  ONLINE,
   LOCAL,
-  ONLINE;
+  LYRICS;
 
   fun toggle() =
     when (this) {
-      LOCAL -> ONLINE
       ONLINE -> LOCAL
+      LOCAL -> LYRICS
+      LYRICS -> ONLINE
     }
 }
 
@@ -897,3 +899,22 @@ val AutoBackupFrequencyHoursKey = intPreferencesKey("auto_backup_frequency_hours
 val AutoBackupDirectoryUriKey = stringPreferencesKey("auto_backup_directory_uri")
 val LastAutoBackupTimestampKey = longPreferencesKey("last_auto_backup_timestamp")
 val LastAutoBackupErrorKey = stringPreferencesKey("last_auto_backup_error")
+
+val SeasonalSnowfallEnabledKey = booleanPreferencesKey("seasonal_snowfall_enabled")
+
+enum class CatCompanionVariant(val storageValue: String) {
+  NONE("none"),
+  ORANGE_TABBY("orange_tabby"),
+  WHITE_FLUFFY("white_fluffy"),
+  BLACK_TUXEDO("black_tuxedo"),
+  GREY_CAT("grey_cat");
+
+  companion object {
+    fun fromStorage(raw: String?): CatCompanionVariant =
+      entries.firstOrNull { it.storageValue.equals(raw, ignoreCase = true) } ?: NONE
+  }
+}
+
+val SeasonalCatVariantKey = stringPreferencesKey("seasonal_cat_variant")
+
+val NewYearCelebratedYearKey = intPreferencesKey("new_year_celebrated_year")

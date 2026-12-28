@@ -1026,4 +1026,32 @@
     <!-- Theme & UI -->
     <string name="theme_mode_monochrome">Monochrome</string>
     <string name="theme_mode_monochrome_desc">Pure neutral grayscale with high contrast</string>
+    <string name="seasonal_snowfall">Seasonal snowfall</string>
+    <string name="seasonal_snowfall_desc">Show gentle snowfall and interactive capsule snow through winter</string>
+    <string name="cat_companion">Cat companion</string>
+    <string name="cat_companion_desc">Choose a capsule-top feline companion</string>
+    <string name="cat_companion_modal_subtitle">Choose your companion • Independent of snowfall</string>
+    <string name="cat_companion_off">Off</string>
+    <string name="cat_companion_off_desc">Hide companion on floating capsules</string>
+    <string name="cat_companion_off_preview">Companion disabled</string>
+    <string name="cat_variant_orange_tabby">Orange Tabby</string>
+    <string name="cat_variant_orange_tabby_desc">Warm ginger coat, tabby stripes &amp; playful curiosity</string>
+    <string name="cat_variant_luna">Luna</string>
+    <string name="cat_variant_luna_desc">Soft fluffy white coat &amp; bushy plume tail</string>
+    <string name="cat_variant_black_tuxedo">Black Tuxedo</string>
+    <string name="cat_variant_black_tuxedo_desc">Sleek black coat, white chest bib &amp; socked paws</string>
+    <string name="cat_variant_grey">Grey Cat</string>
+    <string name="cat_variant_grey_desc">Soft blue-grey fur, silver belly &amp; subtle stripes</string>
+    <string name="search_by_lyrics">Search by lyrics (Beta)</string>
+    <string name="search_source_library">Library</string>
+    <string name="search_source_global">Global</string>
+    <string name="search_source_lyrics">Lyrics</string>
+    <string name="lyrics_search_beta_badge">BETA</string>
+    <string name="lyrics_search_empty_title">Find songs by their lyrics</string>
+    <string name="lyrics_search_empty_subtitle">Enter a remembered line or phrase to search saved lyrics offline and songs online.</string>
+    <string name="lyrics_search_local_section">From Saved Lyrics</string>
+    <string name="lyrics_search_online_section">Online Matches</string>
+    <string name="lyrics_search_matched_via_yt">Matched via YouTube Music lyrics index</string>
+    <string name="lyrics_search_verifying">Matching lyric lines…</string>
+    <string name="lyrics_search_no_results">No matching lyrics found</string>
 </resources>

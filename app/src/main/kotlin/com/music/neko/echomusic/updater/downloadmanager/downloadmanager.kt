@@ -44,6 +44,10 @@ class CustomDownloadManager {
 
           val fileLength = connection.contentLength.toLong()
           val inputStream = connection.inputStream
+          if (fileLength <= 0L) {
+            // Signal indeterminate progress explicitly instead of faking 0%.
+            withContext(Dispatchers.Main) { onProgress(-1f) }
+          }
 
           val downloadDir = destinationFile.parentFile ?: neko.music.app.echomusic.updater.getDownloadedApksDir(context)
           if (!downloadDir.exists()) {
@@ -59,6 +63,7 @@ class CustomDownloadManager {
           val buffer = ByteArray(8192)
           var bytesRead: Int
           var totalBytesRead: Long = 0
+          var lastEmittedProgress = -1f
 
           while (inputStream.read(buffer).also { bytesRead = it } != -1) {
             if (isPaused) {
@@ -73,8 +78,13 @@ class CustomDownloadManager {
             totalBytesRead += bytesRead
 
             if (fileLength > 0) {
-              val progress = (totalBytesRead.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
-              withContext(Dispatchers.Main) { onProgress(progress) }
+              val rawProgress = (totalBytesRead.toFloat() / fileLength.toFloat()).coerceIn(0f, 1f)
+              val monotonic =
+                if (lastEmittedProgress < 0f) rawProgress else maxOf(lastEmittedProgress, rawProgress)
+              if (monotonic - lastEmittedProgress >= 0.005f || monotonic == 1f) {
+                lastEmittedProgress = monotonic
+                withContext(Dispatchers.Main) { onProgress(monotonic) }
+              }
             }
           }
 

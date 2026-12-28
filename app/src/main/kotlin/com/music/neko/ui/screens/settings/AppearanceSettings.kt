@@ -91,6 +91,16 @@ import neko.music.app.constants.PlayerBackgroundStyle
 import neko.music.app.constants.PlayerBackgroundStyleKey
 import neko.music.app.constants.PlayerButtonsStyle
 import neko.music.app.constants.PlayerButtonsStyleKey
+/* Cat companion deferred to a future seasonal release.
+import neko.music.app.constants.CatCompanionVariant
+import neko.music.app.constants.SeasonalCatVariantKey
+*/
+import neko.music.app.constants.SeasonalSnowfallEnabledKey
+import neko.music.app.ui.seasonal.SeasonalSchedule
+/* Cat companion deferred to a future seasonal release.
+import neko.music.app.ui.seasonal.companion.CatCompanionSelectorModal
+import neko.music.app.ui.seasonal.companion.catCompanionVariantLabel
+*/
 import neko.music.app.constants.RotatingThumbnailKey
 import neko.music.app.constants.SelectedFontKey
 import neko.music.app.constants.SelectedThemeColorKey
@@ -324,6 +334,18 @@ fun AppearanceSettings(
     rememberPreference(ShowCachedPlaylistKey, defaultValue = true)
   val (showCommentButton, onShowCommentButtonChange) =
     rememberPreference(ShowCommentButtonKey, defaultValue = false)
+  val defaultSnowfallActive = remember { SeasonalSchedule.isWinterSnowfallDefaultActive() }
+  val (seasonalSnowfallEnabled, onSeasonalSnowfallEnabledChange) =
+    rememberPreference(SeasonalSnowfallEnabledKey, defaultValue = defaultSnowfallActive)
+  /* Cat companion deferred to a future seasonal release.
+  val (seasonalCatVariantRaw, onSeasonalCatVariantChange) =
+    rememberPreference(
+      SeasonalCatVariantKey,
+      defaultValue = CatCompanionVariant.NONE.storageValue,
+    )
+  val selectedCatVariant = CatCompanionVariant.fromStorage(seasonalCatVariantRaw)
+  var showCatCompanionModal by rememberSaveable { mutableStateOf(false) }
+  */
 
   val availableBackgroundStyles =
     PlayerBackgroundStyle.entries.filter {
@@ -556,6 +578,16 @@ fun AppearanceSettings(
       onDismiss = { showMiniPlayerBackgroundDialog = false },
     )
   }
+
+  /* Cat companion deferred to a future seasonal release.
+  if (showCatCompanionModal) {
+    CatCompanionSelectorModal(
+      current = selectedCatVariant,
+      onSelect = { variant -> onSeasonalCatVariantChange(variant.storageValue) },
+      onDismiss = { showCatCompanionModal = false },
+    )
+  }
+  */
 
   var showDefaultOpenTabDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -1159,6 +1191,44 @@ fun AppearanceSettings(
               onClick = { navController.navigate("settings/appearance/liquidglass") },
             )
           )
+          add(
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.ac_unit),
+              title = { Text(stringResource(R.string.seasonal_snowfall)) },
+              description = { Text(stringResource(R.string.seasonal_snowfall_desc)) },
+              trailingContent = {
+                Switch(
+                  checked = seasonalSnowfallEnabled,
+                  onCheckedChange = onSeasonalSnowfallEnabledChange,
+                  thumbContent = {
+                    Icon(
+                      painter =
+                        painterResource(
+                          id = if (seasonalSnowfallEnabled) R.drawable.check else R.drawable.close
+                        ),
+                      contentDescription = null,
+                      modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                  },
+                )
+              },
+              onClick = { onSeasonalSnowfallEnabledChange(!seasonalSnowfallEnabled) },
+            )
+          )
+          /* Cat companion deferred to a future seasonal release.
+          add(
+            Material3SettingsItem(
+              icon = painterResource(R.drawable.ic_cat_companion),
+              title = { Text(stringResource(R.string.cat_companion)) },
+              description = {
+                Text(
+                  "${stringResource(R.string.cat_companion_desc)} (${catCompanionVariantLabel(selectedCatVariant)})"
+                )
+              },
+              onClick = { showCatCompanionModal = true },
+            )
+          )
+          */
           add(
             Material3SettingsItem(
               isHighlighted = (highlightKey == stringResource(R.string.enable_high_refresh_rate)),

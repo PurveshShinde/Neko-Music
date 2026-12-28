@@ -53,6 +53,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.carousel.HorizontalCenteredHeroCarousel
+import neko.music.app.ui.seasonal.newyear.ui.LocalNewYearController
+import neko.music.app.ui.seasonal.newyear.ui.LocalNewYearDebugPersist
+import neko.music.app.ui.seasonal.newyear.ui.NewYearCountdownCard
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -643,7 +646,10 @@ fun HomeScreen(
   val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
   val (randomizeHomeOrder) = rememberPreference(RandomizeHomeOrderKey, true)
   val (showSpeedDial) = rememberPreference(ShowSpeedDialKey, true)
-  val (isWrappedDismissed, onDismissWrapped) = rememberPreference(EchoWrappedBannerDismissedKey, defaultValue = false)
+  val newYearController = LocalNewYearController.current
+  val newYearState by
+    newYearController?.state?.collectAsState() ?: remember { mutableStateOf(null) }
+  val onPersistNewYearDebugTarget = LocalNewYearDebugPersist.current
 
   val isLoggedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
   val url = if (isLoggedIn) accountImageUrl else null
@@ -1050,12 +1056,17 @@ fun HomeScreen(
           )
         }
 
-        if (selectedChip == null && !isWrappedDismissed) {
-          item(key = "echo_wrapped_banner") {
-            com.music.neko.ui.screens.wrapped.WrappedBannerCard(
-              onClick = { navController.navigate("wrapped") },
-              onDismiss = { onDismissWrapped(true) },
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        if (
+          selectedChip == null &&
+            newYearController != null &&
+            newYearState?.showCountdownCard == true &&
+            newYearState?.countdown?.isZero == false
+        ) {
+          item(key = "new_year_countdown_banner") {
+            NewYearCountdownCard(
+              controller = newYearController,
+              onPersistDebugTarget = onPersistNewYearDebugTarget,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
           }
         }

@@ -78,6 +78,8 @@ import neko.music.app.BuildConfig
 import neko.music.app.R
 import neko.music.app.echomusic.updater.downloadmanager.DownloadNotificationManager
 import neko.music.app.echomusic.updater.downloadmanager.UpdateDownloadWorker
+import neko.music.app.ui.component.NekoSquigglyProgressIndicator
+import neko.music.app.ui.component.SquigglyProgressMath
 import neko.music.app.ui.component.AnimatedActionButton
 import neko.music.app.ui.component.ChangelogItem
 import neko.music.app.ui.component.DefaultDialog
@@ -133,7 +135,7 @@ fun UpdateScreen(navController: NavHostController) {
     mutableStateOf<EchoUpdateStatus>(EchoUpdateStatus.NoUpdate(BuildConfig.VERSION_NAME))
   }
   var isDownloading by remember { mutableStateOf(false) }
-  var downloadProgress by remember { mutableStateOf(0f) }
+  var downloadProgress by remember { mutableStateOf(-1f) }
   var isDownloadComplete by remember { mutableStateOf(false) }
   var downloadedFile by remember { mutableStateOf<File?>(null) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -152,10 +154,16 @@ fun UpdateScreen(navController: NavHostController) {
         when (workInfo.state) {
           WorkInfo.State.RUNNING -> {
             isDownloading = true
-            downloadProgress = workInfo.progress.getFloat("progress", 0f)
+            val incoming = workInfo.progress.getFloat("progress", -1f)
+            downloadProgress =
+              SquigglyProgressMath.monotonicUpdate(
+                previous = if (downloadProgress >= 0f) downloadProgress else null,
+                incoming = if (incoming >= 0f) incoming else null,
+              ) ?: -1f
           }
           WorkInfo.State.SUCCEEDED -> {
             isDownloading = false
+            downloadProgress = 1f
             isDownloadComplete = true
             val filePath = workInfo.outputData.getString("file_path")
             if (filePath != null) {
@@ -164,13 +172,14 @@ fun UpdateScreen(navController: NavHostController) {
           }
           WorkInfo.State.FAILED -> {
             isDownloading = false
+            downloadProgress = -1f
             scope.launch {
               snackbarHostState.showSnackbar(context.getString(R.string.download_failed))
             }
           }
           WorkInfo.State.CANCELLED -> {
             isDownloading = false
-            downloadProgress = 0f
+            downloadProgress = -1f
           }
           else -> {}
         }
@@ -182,7 +191,7 @@ fun UpdateScreen(navController: NavHostController) {
       if (!downloadedFile!!.exists()) {
         isDownloadComplete = false
         downloadedFile = null
-        downloadProgress = 0f
+        downloadProgress = -1f
       }
     }
   }
@@ -303,8 +312,10 @@ fun UpdateScreen(navController: NavHostController) {
                 )
                 AnimatedActionButton(
                   text =
-                    if (isDownloading) "${(downloadProgress * 100).toInt()}%"
-                    else if (isDownloadComplete) stringResource(R.string.install)
+                    if (isDownloading) {
+                      if (downloadProgress >= 0f) "${(downloadProgress * 100).toInt()}%"
+                      else stringResource(R.string.downloading)
+                    } else if (isDownloadComplete) stringResource(R.string.install)
                     else stringResource(R.string.update_available),
                   onClick = {
                     if (isDownloadComplete) {
@@ -312,7 +323,7 @@ fun UpdateScreen(navController: NavHostController) {
                       if (file == null || !file.exists()) {
                         isDownloadComplete = false
                         downloadedFile = null
-                        downloadProgress = 0f
+                        downloadProgress = -1f
                         return@AnimatedActionButton
                       }
                       file.let { f ->
@@ -531,26 +542,15 @@ fun UpdateScreen(navController: NavHostController) {
                   }
 
                   if (isDownloading) {
-                    if (downloadProgress > 0f) {
-                      androidx.compose.material3.LinearProgressIndicator(
-                        progress = downloadProgress,
-                        modifier =
-                          Modifier.fillMaxWidth()
-                            .height(8.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                      )
-                    } else {
-                      androidx.compose.material3.LinearProgressIndicator(
-                        modifier =
-                          Modifier.fillMaxWidth()
-                            .height(8.dp)
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                      )
-                    }
+                    NekoSquigglyProgressIndicator(
+                      progress =
+                        if (downloadProgress >= 0f) {
+                          SquigglyProgressMath.sanitizeDeterminateProgress(downloadProgress)
+                        } else {
+                          null
+                        },
+                      modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(modifier = Modifier.height(24.dp))
                   }
                 }

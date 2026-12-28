@@ -30,6 +30,8 @@ import neko.music.app.echomusic.updater.buildCategorizedReleaseNotes
 import neko.music.app.echomusic.updater.downloadmanager.CustomDownloadManager
 import neko.music.app.echomusic.updater.installDownloadedApk
 import neko.music.app.echomusic.updater.isApkValid
+import neko.music.app.ui.component.NekoSquigglyProgressIndicator
+import neko.music.app.ui.component.SquigglyProgressMath
 import neko.music.app.ui.utils.parseMarkdownToSections
 import neko.music.app.ui.utils.parseSimpleMarkdown
 import racra.compose.smooth_corner_rect_library.AbsoluteSmoothCornerShape
@@ -92,7 +94,7 @@ fun UpdateAvailableDialog(
       else UpdateDownloadState.Idle
     )
   }
-  var downloadProgress by remember { mutableFloatStateOf(0f) }
+  var downloadProgress by remember { mutableFloatStateOf(-1f) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var permissionRequiredMessage by remember { mutableStateOf(false) }
 
@@ -294,9 +296,15 @@ fun UpdateAvailableDialog(
 
         // Progress / Feedback Section
         if (downloadState == UpdateDownloadState.Downloading) {
+          val determinateProgress =
+            if (downloadProgress >= 0f) {
+              SquigglyProgressMath.sanitizeDeterminateProgress(downloadProgress)
+            } else {
+              null
+            }
           Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -308,16 +316,18 @@ fun UpdateAvailableDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
-              Text(
-                text = "${(downloadProgress * 100).toInt()}%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-              )
+              if (determinateProgress != null) {
+                Text(
+                  text = "${(determinateProgress * 100).toInt()}%",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
             }
-            LinearProgressIndicator(
-              progress = { downloadProgress },
-              modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+            NekoSquigglyProgressIndicator(
+              progress = determinateProgress,
+              modifier = Modifier.fillMaxWidth(),
             )
           }
         }
@@ -339,6 +349,33 @@ fun UpdateAvailableDialog(
         }
 
         // Action Buttons Row
+        val startDownload = {
+          val effectiveUrl = apkUrl?.takeIf { it.isNotBlank() }
+            ?: neko.music.app.config.NekoUpdateConfig.releaseApkUrl(version)
+          downloadState = UpdateDownloadState.Downloading
+          downloadProgress = -1f
+          errorMessage = null
+          downloadManager.downloadApk(
+            context = context,
+            apkUrl = effectiveUrl,
+            destinationFile = targetApk,
+            onProgress = { progress ->
+              downloadProgress =
+                SquigglyProgressMath.monotonicUpdate(
+                  previous = if (downloadProgress >= 0f) downloadProgress else null,
+                  incoming = if (progress >= 0f) progress else null,
+                ) ?: -1f
+            },
+            onDownloadComplete = {
+              downloadProgress = 1f
+              downloadState = UpdateDownloadState.ReadyToInstall
+            },
+            onError = { err ->
+              errorMessage = err
+              downloadState = UpdateDownloadState.Error
+            },
+          )
+        }
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
@@ -349,7 +386,7 @@ fun UpdateAvailableDialog(
               onClick = {
                 downloadManager.cancelDownload()
                 downloadState = UpdateDownloadState.Idle
-                downloadProgress = 0f
+                downloadProgress = -1f
                 errorMessage = null
               },
               shape = actionShape,
@@ -370,26 +407,7 @@ fun UpdateAvailableDialog(
           when (downloadState) {
             UpdateDownloadState.Idle -> {
               Button(
-                onClick = {
-                  val effectiveUrl = apkUrl?.takeIf { it.isNotBlank() }
-                    ?: neko.music.app.config.NekoUpdateConfig.releaseApkUrl(version)
-                  downloadState = UpdateDownloadState.Downloading
-                  downloadProgress = 0f
-                  errorMessage = null
-                  downloadManager.downloadApk(
-                    context = context,
-                    apkUrl = effectiveUrl,
-                    destinationFile = targetApk,
-                    onProgress = { progress -> downloadProgress = progress },
-                    onDownloadComplete = {
-                      downloadState = UpdateDownloadState.ReadyToInstall
-                    },
-                    onError = { err ->
-                      errorMessage = err
-                      downloadState = UpdateDownloadState.Error
-                    },
-                  )
-                },
+                onClick = startDownload,
                 shape = actionShape,
               ) {
                 Text(text = "Update")
@@ -418,26 +436,7 @@ fun UpdateAvailableDialog(
 
             UpdateDownloadState.Error -> {
               Button(
-                onClick = {
-                  val effectiveUrl = apkUrl?.takeIf { it.isNotBlank() }
-                    ?: neko.music.app.config.NekoUpdateConfig.releaseApkUrl(version)
-                  downloadState = UpdateDownloadState.Downloading
-                  downloadProgress = 0f
-                  errorMessage = null
-                  downloadManager.downloadApk(
-                    context = context,
-                    apkUrl = effectiveUrl,
-                    destinationFile = targetApk,
-                    onProgress = { progress -> downloadProgress = progress },
-                    onDownloadComplete = {
-                      downloadState = UpdateDownloadState.ReadyToInstall
-                    },
-                    onError = { err ->
-                      errorMessage = err
-                      downloadState = UpdateDownloadState.Error
-                    },
-                  )
-                },
+                onClick = startDownload,
                 shape = actionShape,
               ) {
                 Text(text = "Retry")

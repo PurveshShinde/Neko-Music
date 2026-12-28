@@ -34,12 +34,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,6 +120,19 @@ fun SearchScreen(
 
   var searchActive by rememberSaveable { mutableStateOf(false) }
   var showSearchContent by remember { mutableStateOf(false) }
+  var lyricsSubmitSignal by remember { mutableIntStateOf(0) }
+
+  val saveSearchHistory: (String) -> Unit =
+    remember(pauseSearchHistory) {
+      { rawQuery ->
+        val trimmed = rawQuery.trim()
+        if (trimmed.isNotEmpty() && !pauseSearchHistory) {
+          coroutineScope.launch(Dispatchers.IO) {
+            database.query { insert(SearchHistory(query = trimmed)) }
+          }
+        }
+      }
+    }
 
   val speechRecognizerLauncher =
     rememberLauncherForActivityResult(
@@ -132,14 +147,21 @@ fun SearchScreen(
           query = TextFieldValue(spokenText)
           if (spokenText.isNotEmpty()) {
             focusManager.clearFocus()
-            navController.navigate("search/${URLEncoder.encode(spokenText, "UTF-8")}")
-            if (!pauseSearchHistory) {
-              coroutineScope.launch(Dispatchers.IO) {
-                database.query { insert(SearchHistory(query = spokenText)) }
+            when (searchSource) {
+              SearchSource.LOCAL -> searchActive = true
+              SearchSource.LYRICS -> {
+                searchActive = true
+                lyricsSubmitSignal++
+              }
+              SearchSource.ONLINE -> {
+                navController.navigate("search/${URLEncoder.encode(spokenText, "UTF-8")}")
+                searchActive = false
               }
             }
+            saveSearchHistory(spokenText)
+          } else {
+            searchActive = false
           }
-          searchActive = false
         }
       }
     }
@@ -160,33 +182,40 @@ fun SearchScreen(
     keyboardController?.hide()
   }
 
-  val onSearch: (String) -> Unit = remember {
+  val onSearch: (String) -> Unit = remember(searchSource, pauseSearchHistory) {
     { searchQuery ->
       if (searchQuery.isNotEmpty()) {
-        searchActive = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        when (val parsedUrl = YouTubeUrlParser.parse(searchQuery)) {
-          is YouTubeUrlParser.ParsedUrl.Video -> {
-            playerConnection?.playQueue(
-              YouTubeQueue(
-                WatchEndpoint(videoId = parsedUrl.id),
-              ),
-            )
+        when (searchSource) {
+          SearchSource.LOCAL -> {
+            searchActive = true
           }
-          is YouTubeUrlParser.ParsedUrl.Artist -> {
-            navController.navigate("artist/${parsedUrl.id}")
+          SearchSource.LYRICS -> {
+            searchActive = true
+            lyricsSubmitSignal++
           }
-          null -> {
-            navController.navigate("search/${URLEncoder.encode(searchQuery, "UTF-8")}")
+          SearchSource.ONLINE -> {
+            searchActive = false
+            when (val parsedUrl = YouTubeUrlParser.parse(searchQuery)) {
+              is YouTubeUrlParser.ParsedUrl.Video -> {
+                playerConnection?.playQueue(
+                  YouTubeQueue(
+                    WatchEndpoint(videoId = parsedUrl.id),
+                  ),
+                )
+              }
+              is YouTubeUrlParser.ParsedUrl.Artist -> {
+                navController.navigate("artist/${parsedUrl.id}")
+              }
+              null -> {
+                navController.navigate("search/${URLEncoder.encode(searchQuery, "UTF-8")}")
+              }
+            }
           }
         }
 
-        if (!pauseSearchHistory) {
-          coroutineScope.launch(Dispatchers.IO) {
-            database.query { insert(SearchHistory(query = searchQuery)) }
-          }
-        }
+        saveSearchHistory(searchQuery)
       }
     }
   }
@@ -278,8 +307,11 @@ fun SearchScreen(
               if (query.text.isEmpty()) {
                 Text(
                   text =
-                    if (searchSource == SearchSource.ONLINE) "Artists, Songs, Lyrics & More"
-                    else stringResource(R.string.search_library),
+                    when (searchSource) {
+                      SearchSource.ONLINE -> "Artists, Songs, Lyrics & More"
+                      SearchSource.LOCAL -> stringResource(R.string.search_library)
+                      SearchSource.LYRICS -> stringResource(R.string.search_by_lyrics)
+                    },
                   style =
                     TextStyle(
                       color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -301,9 +333,6 @@ fun SearchScreen(
                 keyboardActions =
                   KeyboardActions(
                     onSearch = {
-                      focusManager.clearFocus(force = true)
-                      keyboardController?.hide()
-                      searchActive = false
                       onSearch(query.text)
                     }
                   ),
@@ -358,11 +387,7 @@ fun SearchScreen(
               }
 
               IconButton(
-                onClick = {
-                  searchSource =
-                    if (searchSource == SearchSource.ONLINE) SearchSource.LOCAL
-                    else SearchSource.ONLINE
-                },
+                onClick = { searchSource = searchSource.toggle() },
                 modifier = Modifier.size(36.dp),
               ) {
                 Icon(
@@ -371,6 +396,7 @@ fun SearchScreen(
                       when (searchSource) {
                         SearchSource.LOCAL -> R.drawable.library_music
                         SearchSource.ONLINE -> R.drawable.globe_search
+                        SearchSource.LYRICS -> R.drawable.lyrics
                       }
                     ),
                   contentDescription = "Search Source",
@@ -379,6 +405,34 @@ fun SearchScreen(
                 )
               }
             }
+          }
+        }
+
+        if (searchActive) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            SearchSourceModePill(
+              label = stringResource(R.string.search_source_global),
+              iconRes = R.drawable.globe_search,
+              selected = searchSource == SearchSource.ONLINE,
+              onClick = { searchSource = SearchSource.ONLINE },
+            )
+            SearchSourceModePill(
+              label = stringResource(R.string.search_source_library),
+              iconRes = R.drawable.library_music,
+              selected = searchSource == SearchSource.LOCAL,
+              onClick = { searchSource = SearchSource.LOCAL },
+            )
+            SearchSourceModePill(
+              label = stringResource(R.string.search_source_lyrics),
+              iconRes = R.drawable.lyrics,
+              selected = searchSource == SearchSource.LYRICS,
+              badgeText = stringResource(R.string.lyrics_search_beta_badge),
+              onClick = { searchSource = SearchSource.LYRICS },
+            )
           }
         }
       }
@@ -402,6 +456,7 @@ fun SearchScreen(
                 keyboardController?.hide()
               },
               pureBlack = pureBlack,
+              onSaveHistory = saveSearchHistory,
             )
           SearchSource.ONLINE ->
             OnlineSearchScreen(
@@ -420,6 +475,20 @@ fun SearchScreen(
                 keyboardController?.hide()
               },
               pureBlack = pureBlack,
+              onSaveHistory = saveSearchHistory,
+            )
+          SearchSource.LYRICS ->
+            LyricsSearchScreen(
+              query = query.text,
+              submitSignal = lyricsSubmitSignal,
+              navController = navController,
+              onDismiss = {
+                searchActive = false
+                focusManager.clearFocus()
+                keyboardController?.hide()
+              },
+              pureBlack = pureBlack,
+              onSaveHistory = saveSearchHistory,
             )
         }
       } else if (!searchActive) {
@@ -453,5 +522,54 @@ fun SearchScreen(
     }
 
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+}
+
+@Composable
+private fun SearchSourceModePill(
+  label: String,
+  iconRes: Int,
+  selected: Boolean,
+  badgeText: String? = null,
+  onClick: () -> Unit,
+) {
+  val containerColor =
+    if (selected) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceContainerHigh
+  val contentColor =
+    if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+  Surface(
+    shape = CircleShape,
+    color = containerColor,
+    modifier = Modifier.clip(CircleShape).clickable(onClick = onClick),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Icon(
+        painter = painterResource(iconRes),
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(15.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = contentColor,
+      )
+      if (!badgeText.isNullOrBlank()) {
+        Text(
+          text = badgeText,
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, letterSpacing = 0.5.sp),
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+    }
   }
 }

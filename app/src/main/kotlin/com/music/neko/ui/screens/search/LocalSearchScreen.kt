@@ -72,6 +72,7 @@ fun LocalSearchScreen(
   onDismiss: () -> Unit,
   isFromCache: Boolean = false,
   pureBlack: Boolean,
+  onSaveHistory: (String) -> Unit = {},
   viewModel: LocalSearchViewModel = hiltViewModel(),
 ) {
   val context = LocalContext.current
@@ -205,6 +206,7 @@ fun LocalSearchScreen(
               modifier =
                 Modifier.combinedClickable(
                     onClick = {
+                      onSaveHistory(query)
                       if (item.id == mediaMetadata?.id) {
                         playerConnection.togglePlayPause()
                       } else {
@@ -245,6 +247,7 @@ fun LocalSearchScreen(
               isPlaying = isPlaying,
               modifier =
                 Modifier.clickable {
+                    onSaveHistory(query)
                     onDismiss()
                     navController.navigate("album/${item.id}")
                   }
@@ -255,6 +258,7 @@ fun LocalSearchScreen(
               artist = item,
               modifier =
                 Modifier.clickable {
+                    onSaveHistory(query)
                     onDismiss()
                     navController.navigate("artist/${item.id}")
                   }
@@ -265,6 +269,7 @@ fun LocalSearchScreen(
               playlist = item,
               modifier =
                 Modifier.clickable {
+                    onSaveHistory(query)
                     onDismiss()
                     navController.navigate("local_playlist/${item.id}")
                   }

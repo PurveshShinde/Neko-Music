@@ -64,6 +64,9 @@ class UpdateDownloadWorker(private val context: Context, workerParams: WorkerPar
 
         val fileLength = connection.contentLength
         val inputStream = connection.inputStream
+        if (fileLength <= 0) {
+          setProgress(workDataOf("progress" to -1f))
+        }
 
         val downloadDir =
           File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "echo_updates")

@@ -203,6 +203,16 @@ import neko.music.app.ui.component.backdrop.backdrops.layerBackdrop
 import neko.music.app.ui.component.backdrop.backdrops.rememberLayerBackdrop
 import neko.music.app.ui.component.floatingtabbar.rememberFloatingTabBarScrollConnection
 import neko.music.app.ui.component.shimmer.getShimmerTheme
+import neko.music.app.ui.seasonal.LocalSnowfallController
+import neko.music.app.ui.seasonal.SeasonalSchedule
+import neko.music.app.ui.seasonal.SnowfallConfig
+import neko.music.app.ui.seasonal.SnowfallController
+import neko.music.app.ui.seasonal.SnowfallOverlay
+import neko.music.app.ui.seasonal.newyear.NewYearCelebrationController
+import neko.music.app.ui.seasonal.newyear.NewYearPhase
+import neko.music.app.ui.seasonal.newyear.ui.LocalNewYearController
+import neko.music.app.ui.seasonal.newyear.ui.LocalNewYearDebugPersist
+import neko.music.app.ui.seasonal.newyear.ui.NewYearCelebrationOverlay
 import neko.music.app.ui.menu.YouTubeSongMenu
 import neko.music.app.ui.player.BottomSheetPlayer
 import neko.music.app.ui.screens.Screens
@@ -524,7 +534,118 @@ class MainActivity : ComponentActivity() {
   ) {
     val enableDynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = true)
     val enableHighRefreshRate by rememberPreference(EnableHighRefreshRateKey, defaultValue = true)
+    val defaultSnowfallActive = remember { SeasonalSchedule.isWinterSnowfallDefaultActive() }
+    val seasonalSnowfallEnabled by
+      rememberPreference(SeasonalSnowfallEnabledKey, defaultValue = defaultSnowfallActive)
+    /* Cat companion deferred to a future seasonal release.
+    val seasonalCatVariantRaw by
+      rememberPreference(
+        SeasonalCatVariantKey,
+        defaultValue = CatCompanionVariant.NONE.storageValue,
+      )
+    */
+    val snowfallController = remember {
+      SnowfallController(initialConfig = SnowfallConfig(enabled = defaultSnowfallActive))
+    }
+    LaunchedEffect(seasonalSnowfallEnabled) {
+      snowfallController.setEnabled(seasonalSnowfallEnabled)
+    }
+    /* Cat companion deferred to a future seasonal release.
+    LaunchedEffect(seasonalCatVariantRaw) {
+      snowfallController.setCatVariant(CatCompanionVariant.fromStorage(seasonalCatVariantRaw))
+    }
+    */
     val context = LocalContext.current
+    val newYearCelebratedYear by rememberPreference(NewYearCelebratedYearKey, defaultValue = 0)
+    val persistNewYearDebugTarget: ((Long?) -> Unit)? =
+      remember(context) {
+        if (!BuildConfig.DEBUG) null
+        else {
+          { targetMs ->
+            val prefs =
+              context.getSharedPreferences("neko_newyear_debug", android.content.Context.MODE_PRIVATE)
+            if (targetMs == null) {
+              prefs.edit().remove("debug_target_ms").apply()
+            } else {
+              prefs.edit().putLong("debug_target_ms", targetMs).apply()
+            }
+          }
+        }
+      }
+    val newYearController = remember {
+      NewYearCelebrationController(
+        onPersistCelebratedYear = { year ->
+          lifecycleScope.launch {
+            context.dataStore.edit { it[NewYearCelebratedYearKey] = year }
+          }
+        },
+        onPersistDebugTarget = persistNewYearDebugTarget,
+      )
+    }
+    LaunchedEffect(newYearCelebratedYear) {
+      newYearController.setCelebratedYear(newYearCelebratedYear)
+    }
+    LaunchedEffect(Unit) {
+      if (BuildConfig.DEBUG) {
+        val prefs =
+          context.getSharedPreferences("neko_newyear_debug", android.content.Context.MODE_PRIVATE)
+        if (prefs.contains("debug_target_ms")) {
+          // Switch back to the real Jan 1, 2027 target cleanly and clear any test-timer dismissal.
+          prefs.edit().remove("debug_target_ms").apply()
+          context.dataStore.edit { it[NewYearCelebratedYearKey] = 0 }
+        }
+      }
+    }
+    val newYearLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(newYearLifecycleOwner, newYearController, context) {
+      val lifecycle = newYearLifecycleOwner.lifecycle
+      newYearController.setScreenActive(
+        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+      )
+      val observer =
+        androidx.lifecycle.LifecycleEventObserver { _, event ->
+          when (event) {
+            androidx.lifecycle.Lifecycle.Event.ON_START,
+            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> newYearController.setScreenActive(true)
+            androidx.lifecycle.Lifecycle.Event.ON_STOP -> newYearController.setScreenActive(false)
+            else -> Unit
+          }
+        }
+      lifecycle.addObserver(observer)
+
+      val timeReceiver =
+        object : android.content.BroadcastReceiver() {
+          override fun onReceive(ctx: android.content.Context?, i: Intent?) {
+            newYearController.refreshFromClock()
+          }
+        }
+      val filter =
+        android.content.IntentFilter().apply {
+          addAction(Intent.ACTION_TIME_CHANGED)
+          addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+      ContextCompat.registerReceiver(
+        context,
+        timeReceiver,
+        filter,
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+
+      onDispose {
+        lifecycle.removeObserver(observer)
+        runCatching { context.unregisterReceiver(timeReceiver) }
+        newYearController.setScreenActive(false)
+      }
+    }
+    val newYearUiState by newYearController.state.collectAsState()
+    LaunchedEffect(newYearUiState.phase, newYearUiState.isScreenActive) {
+      if (newYearUiState.phase == NewYearPhase.COUNTDOWN && newYearUiState.isScreenActive) {
+        while (true) {
+          newYearController.refreshFromClock()
+          delay(250L)
+        }
+      }
+    }
     var showUpdateDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
     var availableUpdateVersion by remember { androidx.compose.runtime.mutableStateOf("") }
     var availableUpdateChangelog by remember {
@@ -702,7 +823,10 @@ class MainActivity : ComponentActivity() {
         if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
       }
 
-    LaunchedEffect(useDarkTheme) { setSystemBarAppearance(useDarkTheme) }
+    LaunchedEffect(useDarkTheme) {
+      setSystemBarAppearance(useDarkTheme)
+      snowfallController.setDarkTheme(useDarkTheme)
+    }
 
     val pureBlackEnabled by rememberPreference(PureBlackKey, defaultValue = false)
     val pureBlack = remember(pureBlackEnabled, useDarkTheme) { pureBlackEnabled && useDarkTheme }
@@ -1300,8 +1424,36 @@ class MainActivity : ComponentActivity() {
           LocalSyncUtils provides syncUtils,
           LocalListenTogetherManager provides listenTogetherManager,
           LocalExpandPlayer provides expandPlayer,
+          LocalSnowfallController provides snowfallController,
+          LocalNewYearController provides newYearController,
+          LocalNewYearDebugPersist provides persistNewYearDebugTarget,
         ) {
-          Scaffold(
+          val isInSettingsOrModal =
+            showSettingDialoge ||
+              currentRoute == "settings" ||
+              currentRoute?.startsWith("settings") == true ||
+              currentRoute == "ambient_settings" ||
+              currentRoute == "blocked_artists" ||
+              currentRoute == "disliked_songs" ||
+              currentRoute == "update" ||
+              currentRoute == "equalizer" ||
+              currentRoute == "login"
+          val areCapsulesVisible =
+            !newYearUiState.showCelebrationOverlay &&
+              !isInSettingsOrModal &&
+              !showRail &&
+              playerBottomSheetState.progress < 0.05f &&
+              shouldShowNavigationBar &&
+              currentRoute != "listen_together/chat" &&
+              currentRoute != "ambient_mode" &&
+              currentRoute != "music_flow" &&
+              currentRoute != "uptime" &&
+              currentRoute != "wrapped"
+          LaunchedEffect(areCapsulesVisible) {
+            snowfallController.setCapsulesVisible(areCapsulesVisible)
+          }
+          Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
               AnimatedVisibility(
@@ -1923,10 +2075,21 @@ class MainActivity : ComponentActivity() {
                 },
             )
           }
+          }
+            if (!newYearUiState.showCelebrationOverlay) {
+              SnowfallOverlay(
+                controller = snowfallController,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            NewYearCelebrationOverlay(
+              controller = newYearController,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
         }
       }
     }
-  }
 
   private fun handleDeepLinkIntent(intent: Intent, navController: NavHostController) {
     var uri = intent.data

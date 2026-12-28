@@ -87,6 +87,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import neko.music.app.ui.seasonal.trackSnowCapsule
 
 /**
  * A floating tab bar that can transition between inline and expanded states.
@@ -486,6 +487,7 @@ private fun SharedTransitionScope.InlineTab(
         .background(color = colors.backgroundColor, shape = shapes.tabBarShape)
         .clip(shapes.tabBarShape)
         .then(tabBarContentModifier)
+        .trackSnowCapsule(capsuleId = "nav_capsule", cornerRadiusDp = 28.dp)
         .combinedClickable(
           onClick = {
             onInlineTabClick()
@@ -541,6 +543,7 @@ private fun SharedTransitionScope.InlineStandaloneTab(
         .background(color = colors.backgroundColor, shape = shapes.standaloneTabShape)
         .clip(shapes.standaloneTabShape)
         .then(tabBarContentModifier)
+        .trackSnowCapsule(capsuleId = "search_capsule", cornerRadiusDp = 28.dp)
         .combinedClickable(
           onClick = standaloneTab.onClick,
           onLongClick = standaloneTab.onLongClick,
@@ -581,7 +584,8 @@ private fun SharedTransitionScope.InlineAccessory(
         Modifier.fillMaxSize()
           .shadow(shape = shapes.accessoryShape, elevation = elevations.inlineElevation)
           .background(color = colors.accessoryBackgroundColor, shapes.accessoryShape)
-          .clip(shapes.accessoryShape),
+          .clip(shapes.accessoryShape)
+          .trackSnowCapsule(capsuleId = "mini_player_capsule", cornerRadiusDp = 28.dp),
         animatedVisibilityScope
       )
     }
@@ -688,7 +692,8 @@ private fun SharedTransitionScope.ExpandedAccessory(
     accessory(
       Modifier.shadow(shape = shapes.accessoryShape, elevation = elevations.expandedElevation)
         .background(color = colors.accessoryBackgroundColor, shapes.accessoryShape)
-        .clip(shapes.accessoryShape),
+        .clip(shapes.accessoryShape)
+        .trackSnowCapsule(capsuleId = "mini_player_capsule", cornerRadiusDp = 28.dp),
       animatedVisibilityScope
     )
   }
@@ -767,6 +772,7 @@ private fun SharedTransitionScope.ExpandedTabs(
         .background(color = colors.backgroundColor, shape = shapes.tabBarShape)
         .clip(shapes.tabBarShape)
         .then(tabBarContentModifier)
+        .trackSnowCapsule(capsuleId = "nav_capsule", cornerRadiusDp = 28.dp)
         .padding(sizes.tabBarContentPadding)
         .wrapContentWidth(align = Alignment.Start, unbounded = true)
         .animateContentSize()
@@ -865,6 +871,7 @@ private fun SharedTransitionScope.ExpandedStandaloneTab(
         .background(color = colors.backgroundColor, shape = shapes.standaloneTabShape)
         .clip(shapes.standaloneTabShape)
         .then(tabBarContentModifier)
+        .trackSnowCapsule(capsuleId = "search_capsule", cornerRadiusDp = 28.dp)
         .combinedClickable(
           onClick = standaloneTab.onClick,
           onLongClick = standaloneTab.onLongClick,

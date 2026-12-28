@@ -1,5 +1,6 @@
 package neko.music.app.ui.player
 
+import neko.music.app.ui.seasonal.trackSnowCapsule
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -470,6 +471,10 @@ private fun NewMiniPlayer(progressState: ProgressState, modifier: Modifier = Mod
                 m.clip(shape).background(bgTint)
               }
               .border(1.dp, outlineColor.copy(alpha = 0.3f), shape)
+              .trackSnowCapsule(
+                capsuleId = "mini_player_capsule",
+                cornerRadiusDp = MiniPlayerHeight / 2,
+              )
           }
     ) {
       MiniPlayerBackgroundLayer(
@@ -1042,7 +1047,10 @@ private fun MiniPlayerColorExtractor(
   LaunchedEffect(mediaMetadata?.id, miniPlayerBackground) {
     if (
       miniPlayerBackground == PlayerBackgroundStyle.GRADIENT ||
-        miniPlayerBackground == PlayerBackgroundStyle.GLOW_ANIMATED
+        miniPlayerBackground == PlayerBackgroundStyle.GLOW_ANIMATED ||
+        miniPlayerBackground == PlayerBackgroundStyle.APPLE_MUSIC ||
+        miniPlayerBackground == PlayerBackgroundStyle.LIQUID_GLASS ||
+        miniPlayerBackground == PlayerBackgroundStyle.BLUR
     ) {
       val currentMetadata = mediaMetadata
       val thumbnailUrl = currentMetadata?.thumbnailUrl
@@ -1117,6 +1125,13 @@ private fun MiniPlayerBackgroundLayer(
           modifier = Modifier.fillMaxSize().blur(30.dp)
         )
         Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+      } else if (gradientColors.isNotEmpty()) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(Brush.horizontalGradient(gradientColors))
+              .background(Color.Black.copy(alpha = 0.35f))
+        )
       }
     }
     PlayerBackgroundStyle.GRADIENT -> {
@@ -1230,6 +1245,21 @@ private fun MiniPlayerBackgroundLayer(
         )
         Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
       }
+    }
+    PlayerBackgroundStyle.APPLE_MUSIC -> {
+      val appleColors =
+        if (gradientColors.size >= 2) gradientColors
+        else
+          listOf(
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+          )
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Brush.horizontalGradient(appleColors))
+            .background(Color.Black.copy(alpha = 0.24f))
+      )
     }
     PlayerBackgroundStyle.LIQUID_GLASS -> {
       if (gradientColors.isNotEmpty()) {

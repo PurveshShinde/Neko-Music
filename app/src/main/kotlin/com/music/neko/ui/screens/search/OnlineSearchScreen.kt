@@ -87,6 +87,7 @@ fun OnlineSearchScreen(
   onSearch: (String) -> Unit,
   onDismiss: () -> Unit,
   pureBlack: Boolean,
+  onSaveHistory: (String) -> Unit = {},
   viewModel: OnlineSearchSuggestionViewModel = hiltViewModel(),
 ) {
   val database = LocalDatabase.current
@@ -274,6 +275,7 @@ fun OnlineSearchScreen(
         modifier =
           Modifier.combinedClickable(
               onClick = {
+                onSaveHistory(query)
                 when (item) {
                   is SongItem -> {
                     if (item.id == mediaMetadata?.id) {

@@ -714,6 +714,26 @@ interface DatabaseDao {
   @Query("SELECT * FROM lyrics WHERE id = :id")
   fun lyrics(id: String?): Flow<LyricsEntity?>
 
+  @Query(
+    """
+    SELECT l.* FROM lyrics l
+    INNER JOIN song s ON s.id = l.id
+    WHERE l.lyrics != :notFoundMarker
+      AND l.lyrics LIKE '%' || :query || '%'
+    ORDER BY (s.inLibrary IS NOT NULL) DESC, s.totalPlayTime DESC
+    LIMIT :limit
+    """
+  )
+  suspend fun searchCachedLyrics(
+    query: String,
+    notFoundMarker: String = LyricsEntity.LYRICS_NOT_FOUND,
+    limit: Int = 25,
+  ): List<LyricsEntity>
+
+  @Transaction
+  @Query("SELECT * FROM song WHERE id IN (:ids)")
+  suspend fun songsByIds(ids: List<String>): List<Song>
+
   @Transaction
   @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
   @Query(
@@ -1240,7 +1260,28 @@ interface DatabaseDao {
 
   @Transaction
   @Query(
-    "SELECT * FROM song WHERE title LIKE '%' || :query || '%' AND inLibrary IS NOT NULL LIMIT :previewSize"
+    """
+    SELECT DISTINCT s.* FROM song s
+    WHERE (
+        s.inLibrary IS NOT NULL
+        OR s.liked = 1
+        OR EXISTS (SELECT 1 FROM playlist_song_map psm WHERE psm.songId = s.id)
+      )
+      AND (
+        s.title LIKE '%' || :query || '%'
+        OR COALESCE(s.albumName, '') LIKE '%' || :query || '%'
+        OR EXISTS (
+          SELECT 1 FROM song_artist_map sam
+          INNER JOIN artist a ON a.id = sam.artistId
+          WHERE sam.songId = s.id AND a.name LIKE '%' || :query || '%'
+        )
+      )
+    ORDER BY (s.title LIKE '%' || :query || '%') DESC,
+             (s.inLibrary IS NOT NULL) DESC,
+             s.liked DESC,
+             s.totalPlayTime DESC
+    LIMIT :previewSize
+    """
   )
   fun searchSongs(
     query: String,
@@ -1250,7 +1291,22 @@ interface DatabaseDao {
   @Transaction
   @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
   @Query(
-    "SELECT *, (SELECT COUNT(1) FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = artist.id AND song.inLibrary IS NOT NULL) AS songCount FROM artist WHERE name LIKE '%' || :query || '%' AND songCount > 0 LIMIT :previewSize",
+    """
+    SELECT *, (
+      SELECT COUNT(DISTINCT song.id) FROM song_artist_map
+      JOIN song ON song_artist_map.songId = song.id
+      WHERE artistId = artist.id
+        AND (
+          song.inLibrary IS NOT NULL
+          OR song.liked = 1
+          OR EXISTS (SELECT 1 FROM playlist_song_map psm WHERE psm.songId = song.id)
+        )
+    ) AS songCount
+    FROM artist
+    WHERE name LIKE '%' || :query || '%'
+      AND (songCount > 0 OR bookmarkedAt IS NOT NULL)
+    LIMIT :previewSize
+    """,
   )
   fun searchArtists(
     query: String,
@@ -1260,7 +1316,23 @@ interface DatabaseDao {
   @Transaction
   @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
   @Query(
-    "SELECT * FROM album WHERE title LIKE '%' || :query || '%' AND EXISTS(SELECT * FROM song WHERE song.albumId = album.id AND song.inLibrary IS NOT NULL) LIMIT :previewSize",
+    """
+    SELECT * FROM album
+    WHERE title LIKE '%' || :query || '%'
+      AND (
+        bookmarkedAt IS NOT NULL
+        OR EXISTS(
+          SELECT 1 FROM song
+          WHERE song.albumId = album.id
+            AND (
+              song.inLibrary IS NOT NULL
+              OR song.liked = 1
+              OR EXISTS (SELECT 1 FROM playlist_song_map psm WHERE psm.songId = song.id)
+            )
+        )
+      )
+    LIMIT :previewSize
+    """,
   )
   fun searchAlbums(
     query: String,
