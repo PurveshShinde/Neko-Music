@@ -48,13 +48,6 @@ fun SettingDialoge(
       innerTubeCookie.isNotEmpty() && "SAPISID" in parseCookieString(innerTubeCookie)
     }
 
-  val (accountEmail, _) = rememberPreference(AccountEmailKey, "")
-  val accountName by homeViewModel.accountName.collectAsState()
-  val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
-
-  val (useLoginForBrowse, onUseLoginForBrowseChange) = rememberPreference(UseLoginForBrowse, true)
-  val (ytmSync, onYtmSyncChange) = rememberPreference(YtmSyncKey, true)
-
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
   ModalBottomSheet(
@@ -76,33 +69,20 @@ fun SettingDialoge(
       // Header
       // Removed Echo Music text
 
-      // Account Group
+      // Integrations & Quick Menu Group
       Material3SettingsGroup(
-        title = "Account",
+        title = "Account & Integration",
         compact = true,
         items =
           buildList {
             add(
               Material3SettingsItem(
-                title = { Text(if (isLoggedIn) accountName else "Anonymous") },
-                description = {
-                  Text(if (isLoggedIn) accountEmail.ifEmpty { "Logged In" } else "Not Logged In")
-                },
+                title = { Text("Account & Integration") },
+                description = { Text("Subsonic, Jellyfin, Spotify, Discord & Last.fm") },
                 icon = painterResource(R.drawable.account),
-                trailingContent =
-                  if (isLoggedIn && !accountImageUrl.isNullOrBlank()) {
-                    {
-                      AsyncImage(
-                        model = accountImageUrl,
-                        contentDescription = "Profile Photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp).clip(CircleShape)
-                      )
-                    }
-                  } else null,
                 onClick = {
                   onDismissRequest()
-                  if (isLoggedIn) onNavigate("settings/account") else onNavigate("login")
+                  onNavigate("settings/account")
                 }
               )
             )
@@ -171,61 +151,6 @@ fun SettingDialoge(
             )
           }
       )
-
-      if (isLoggedIn) {
-        Material3SettingsGroup(
-          title = "Preferences",
-          compact = true,
-          items =
-            listOf(
-              Material3SettingsItem(
-                title = { Text("Use Account for Browsing") },
-                icon = painterResource(R.drawable.add_circle),
-                trailingContent = {
-                  Switch(
-                    checked = useLoginForBrowse,
-                    onCheckedChange = {
-                      com.music.innertube.YouTube.useLoginForBrowse = it
-                      onUseLoginForBrowseChange(it)
-                    },
-                    modifier = Modifier.scale(0.8f),
-                    colors =
-                      SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.surface,
-                        checkedTrackColor = MaterialTheme.colorScheme.onSurface,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                      )
-                  )
-                },
-                onClick = {
-                  val newVal = !useLoginForBrowse
-                  com.music.innertube.YouTube.useLoginForBrowse = newVal
-                  onUseLoginForBrowseChange(newVal)
-                }
-              ),
-              Material3SettingsItem(
-                title = { Text("YouTube Music Sync") },
-                icon = painterResource(R.drawable.cached),
-                trailingContent = {
-                  Switch(
-                    checked = ytmSync,
-                    onCheckedChange = onYtmSyncChange,
-                    modifier = Modifier.scale(0.8f),
-                    colors =
-                      SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.surface,
-                        checkedTrackColor = MaterialTheme.colorScheme.onSurface,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                      )
-                  )
-                },
-                onClick = { onYtmSyncChange(!ytmSync) }
-              )
-            )
-        )
-      }
 
       Material3SettingsGroup(
         title = "App",

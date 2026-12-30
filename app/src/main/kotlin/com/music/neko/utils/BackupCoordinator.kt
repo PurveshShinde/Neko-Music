@@ -402,6 +402,27 @@ internal constructor(
       }
     }
 
+    fun hasSqliteMagicHeader(file: File): Boolean {
+      if (!file.exists() || file.length() < SQLITE_MAGIC.size) return false
+      return runCatching {
+        file.inputStream().buffered().use { input ->
+          val header = ByteArray(SQLITE_MAGIC.size)
+          val bytesRead = input.read(header)
+          bytesRead == SQLITE_MAGIC.size && header.contentEquals(SQLITE_MAGIC)
+        }
+      }.getOrDefault(false)
+    }
+
+    fun readSqliteUserVersion(file: File): Int? {
+      if (!hasSqliteMagicHeader(file) || file.length() < 64) return null
+      return runCatching {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+          raf.seek(60)
+          raf.readInt()
+        }
+      }.getOrNull()
+    }
+
     fun validateBackupArchive(file: File): Boolean {
       if (!file.exists() || file.length() <= 0L) return false
       return runCatching {

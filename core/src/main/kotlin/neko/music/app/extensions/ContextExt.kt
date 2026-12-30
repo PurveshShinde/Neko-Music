@@ -10,16 +10,9 @@ import neko.music.app.utils.dataStore
 import neko.music.app.utils.get
 import kotlinx.coroutines.runBlocking
 
-fun Context.isSyncEnabled(): Boolean {
-  return runBlocking { dataStore.get(YtmSyncKey, true) && isUserLoggedIn() }
-}
+fun Context.isSyncEnabled(): Boolean = false
 
-fun Context.isUserLoggedIn(): Boolean {
-  return runBlocking {
-    val cookie = dataStore[InnerTubeCookieKey] ?: ""
-    "SAPISID" in parseCookieString(cookie) && isInternetConnected()
-  }
-}
+fun Context.isUserLoggedIn(): Boolean = false
 
 fun Context.isInternetConnected(): Boolean {
   val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

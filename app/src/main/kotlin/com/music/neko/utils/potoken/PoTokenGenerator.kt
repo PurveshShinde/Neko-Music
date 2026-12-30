@@ -22,6 +22,7 @@ class PoTokenGenerator {
   private var webPoTokenSessionId: String? = null
   private var webPoTokenStreamingPot: String? = null
   private var webPoTokenGenerator: PoTokenWebView? = null
+  @Volatile private var generatorEpoch: Long = 0L
 
   fun initialize() {
     if (!webViewSupported || webViewBadImpl) return
@@ -30,10 +31,12 @@ class PoTokenGenerator {
         webPoTokenGenLock.withLock {
           if (webPoTokenGenerator == null) {
             Timber.tag(TAG).d("Pre-initializing PoTokenWebView in background...")
-            webPoTokenSessionId = "init-" + System.currentTimeMillis()
-            webPoTokenGenerator =
-              PoTokenWebView.getNewPoTokenGenerator(CipherDeobfuscator.appContext)
-            webPoTokenStreamingPot = webPoTokenGenerator!!.generatePoToken(webPoTokenSessionId!!)
+            val sessionId = "init-" + System.currentTimeMillis()
+            val generator = PoTokenWebView.getNewPoTokenGenerator(CipherDeobfuscator.appContext)
+            webPoTokenSessionId = sessionId
+            webPoTokenGenerator = generator
+            generatorEpoch++
+            webPoTokenStreamingPot = generator.generatePoToken(sessionId)
           }
         }
       } catch (e: Exception) {
@@ -51,6 +54,7 @@ class PoTokenGenerator {
       return null
     }
 
+    val epochAtStart = generatorEpoch
     return try {
       Timber.tag(TAG)
         .d("Calling runBlocking to generate poToken (timeout=${POTOKEN_TIMEOUT_MS}ms)...")
@@ -68,14 +72,17 @@ class PoTokenGenerator {
         .w("poToken generation timed out after ${POTOKEN_TIMEOUT_MS}ms; proceeding without PoToken")
       runBlocking {
         webPoTokenGenLock.withLock {
-          try {
-            withContext(Dispatchers.Main) { webPoTokenGenerator?.close() }
-          } catch (closeEx: Exception) {
-            Timber.tag(TAG).e(closeEx, "Exception closing PoTokenWebView during timeout cleanup")
+          if (generatorEpoch == epochAtStart) {
+            try {
+              withContext(Dispatchers.Main) { webPoTokenGenerator?.close() }
+            } catch (closeEx: Exception) {
+              Timber.tag(TAG).e(closeEx, "Exception closing PoTokenWebView during timeout cleanup")
+            }
+            webPoTokenGenerator = null
+            webPoTokenStreamingPot = null
+            webPoTokenSessionId = null
+            generatorEpoch++
           }
-          webPoTokenGenerator = null
-          webPoTokenStreamingPot = null
-          webPoTokenSessionId = null
         }
       }
       null
@@ -126,11 +133,13 @@ class PoTokenGenerator {
           withContext(Dispatchers.Main) { webPoTokenGenerator?.close() }
 
           // create a new webPoTokenGenerator
-          webPoTokenGenerator = PoTokenWebView.getNewPoTokenGenerator(CipherDeobfuscator.appContext)
+          val newGenerator = PoTokenWebView.getNewPoTokenGenerator(CipherDeobfuscator.appContext)
+          webPoTokenGenerator = newGenerator
+          generatorEpoch++
 
           // The streaming poToken needs to be generated exactly once before generating
           // any other (player) tokens.
-          webPoTokenStreamingPot = webPoTokenGenerator!!.generatePoToken(webPoTokenSessionId!!)
+          webPoTokenStreamingPot = newGenerator.generatePoToken(webPoTokenSessionId!!)
           Timber.tag(TAG)
             .d("Streaming poToken generated for sessionId=${webPoTokenSessionId?.take(20)}...")
         }

@@ -637,11 +637,10 @@ fun OldPlayerMenu(
                       )
                     },
                     onClick = {
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        mediaMetadata.id,
-                        false
+                      neko.music.app.playback.DownloadHelper.removeSongDownload(
+                        context = context,
+                        songId = mediaMetadata.id,
+                        songTitle = mediaMetadata.title,
                       )
                       onDismiss()
                     }
@@ -657,11 +656,10 @@ fun OldPlayerMenu(
                       CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     },
                     onClick = {
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        mediaMetadata.id,
-                        false
+                      neko.music.app.playback.DownloadHelper.removeSongDownload(
+                        context = context,
+                        songId = mediaMetadata.id,
+                        songTitle = mediaMetadata.title,
                       )
                       onDismiss()
                     }

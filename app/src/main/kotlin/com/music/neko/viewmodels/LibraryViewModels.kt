@@ -842,7 +842,7 @@ constructor(
           showTop = runCatching { prefs[ShowTopPlaylistKey] }.getOrNull() ?: true,
           showBottom = runCatching { prefs[ShowBottomPlaylistKey] }.getOrNull() ?: true,
           showCached = runCatching { prefs[ShowCachedPlaylistKey] }.getOrNull() ?: true,
-          ytmSync = runCatching { prefs[YtmSyncKey] }.getOrNull() ?: true,
+          ytmSync = false,
           topSize = runCatching { prefs[TopSize] }.getOrNull() ?: "50",
         )
       }

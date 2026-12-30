@@ -74,8 +74,7 @@ fun AddToPlaylistDialog(
   val (sortDescending, onSortDescendingChange) =
     rememberPreference(AddToPlaylistSortDescendingKey, false)
   val playlists by viewModel.allPlaylists.collectAsState()
-  val (innerTubeCookie) = rememberPreference(InnerTubeCookieKey, "")
-  val isLoggedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
+  val isLoggedIn = false
   var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
 
   var showDuplicateDialog by remember { mutableStateOf(false) }
@@ -214,9 +213,6 @@ fun AddToPlaylistDialog(
                   onDismiss()
                   withContext(Dispatchers.IO) {
                     database.addSongToPlaylist(playlist, ids)
-                    playlist.playlist.browseId?.let { plist ->
-                      ids.forEach { YouTube.addToPlaylist(plist, it) }
-                    }
                   }
                   Toast.makeText(
                       context,
@@ -236,7 +232,7 @@ fun AddToPlaylistDialog(
     CreatePlaylistDialog(
       onDismiss = { showCreatePlaylistDialog = false },
       initialTextFieldValue = initialTextFieldValue,
-      allowSyncing = allowSyncing
+      allowSyncing = false
     )
   }
 
@@ -257,13 +253,6 @@ fun AddToPlaylistDialog(
                 maps.forEach { map ->
                   move(map.playlistId, map.position, Int.MAX_VALUE)
                   delete(map.copy(position = Int.MAX_VALUE))
-                }
-              }
-              targetPlaylist.playlist.browseId?.let { browseId ->
-                maps.forEach { map ->
-                  map.setVideoId?.let { setVideoId ->
-                    YouTube.removeFromPlaylist(browseId, map.songId, setVideoId)
-                  }
                 }
               }
               withContext(Dispatchers.Main) {
@@ -297,9 +286,6 @@ fun AddToPlaylistDialog(
                 database.transaction {
                   addSongToPlaylist(targetPlaylist, nonDuplicates)
                 }
-                targetPlaylist.playlist.browseId?.let { plist ->
-                  nonDuplicates.forEach { YouTube.addToPlaylist(plist, it) }
-                }
               }
               withContext(Dispatchers.Main) {
                 Toast.makeText(
@@ -323,9 +309,6 @@ fun AddToPlaylistDialog(
             val allIds = songIds.orEmpty()
             coroutineScope.launch(Dispatchers.IO) {
               database.transaction { addSongToPlaylist(targetPlaylist, allIds) }
-              targetPlaylist.playlist.browseId?.let { plist ->
-                allIds.forEach { YouTube.addToPlaylist(plist, it) }
-              }
               withContext(Dispatchers.Main) {
                 Toast.makeText(
                     context,

@@ -89,7 +89,6 @@ fun LibrarySongsScreen(
     rememberEnumPreference(SongSortTypeKey, SongSortType.CREATE_DATE)
   val (sortDescending, onSortDescendingChange) = rememberPreference(SongSortDescendingKey, true)
 
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
   val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
 
   val songs by viewModel.allSongs.collectAsState()
@@ -101,17 +100,6 @@ fun LibrarySongsScreen(
   val onExitSelectionMode = {
     inSelectMode = false
     selection.clear()
-  }
-
-  LaunchedEffect(Unit) {
-    if (ytmSync) {
-      when (filter) {
-        SongFilter.LIKED -> viewModel.syncLikedSongs()
-        SongFilter.LIBRARY -> viewModel.syncLibrarySongs()
-        SongFilter.UPLOADED -> viewModel.syncUploadedSongs()
-        else -> return@LaunchedEffect
-      }
-    }
   }
 
   val lazyListState = rememberLazyListState()

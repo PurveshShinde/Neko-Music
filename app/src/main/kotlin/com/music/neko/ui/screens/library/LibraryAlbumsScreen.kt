@@ -101,7 +101,6 @@ fun LibraryAlbumsScreen(
   val (sortDescending, onSortDescendingChange) = rememberPreference(AlbumSortDescendingKey, true)
   val gridItemSize by rememberEnumPreference(GridItemsSizeKey, GridItemSize.BIG)
 
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
   val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
 
   val filterContent =
@@ -133,12 +132,6 @@ fun LibraryAlbumsScreen(
         )
       }
     }
-
-  LaunchedEffect(Unit) {
-    if (ytmSync) {
-      withContext(Dispatchers.IO) { viewModel.sync() }
-    }
-  }
 
   val albums by viewModel.allAlbums.collectAsState()
 

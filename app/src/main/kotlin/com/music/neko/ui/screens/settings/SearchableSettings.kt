@@ -22,8 +22,8 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       "settings/about",
     ),
     SearchableSetting(
-      stringResource(R.string.account),
-      stringResource(R.string.account_desc),
+      "Account & Integration",
+      "Subsonic, Jellyfin, Spotify, Discord & Last.fm",
       "Account",
       "settings/account",
     ),
@@ -32,18 +32,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       stringResource(R.string.action_exported_desc),
       "Appearance",
       "settings/appearance",
-    ),
-    SearchableSetting(
-      stringResource(R.string.action_logout),
-      stringResource(R.string.action_logout_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
-      stringResource(R.string.advanced_login),
-      stringResource(R.string.advanced_login_desc),
-      "Account",
-      "settings/account",
     ),
     SearchableSetting(
       stringResource(R.string.ai_api_key),
@@ -802,36 +790,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       "settings/appearance",
     ),
     SearchableSetting(
-      stringResource(R.string.login),
-      stringResource(R.string.login_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
-      stringResource(R.string.logout_clear_data),
-      stringResource(R.string.logout_clear_data_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
-      stringResource(R.string.logout_dialog_message),
-      stringResource(R.string.logout_dialog_message_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
-      stringResource(R.string.logout_dialog_title),
-      stringResource(R.string.logout_dialog_title_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
-      stringResource(R.string.logout_keep_data),
-      stringResource(R.string.logout_keep_data_desc),
-      "Account",
-      "settings/account",
-    ),
-    SearchableSetting(
       stringResource(R.string.lyrics),
       stringResource(R.string.lyrics_desc),
       "Content",
@@ -932,12 +890,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       stringResource(R.string.misc_desc),
       "Privacy",
       "settings/privacy",
-    ),
-    SearchableSetting(
-      stringResource(R.string.more_content),
-      stringResource(R.string.more_content_desc),
-      "Account",
-      "settings/account",
     ),
     SearchableSetting(
       stringResource(R.string.network_ip_version),
@@ -1407,12 +1359,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       stringResource(R.string.wavy_play_pause_desc),
       "Appearance",
       "settings/appearance",
-    ),
-    SearchableSetting(
-      stringResource(R.string.yt_sync),
-      stringResource(R.string.yt_sync_desc),
-      "Account",
-      "settings/account",
     ),
     SearchableSetting("Import from Spotify", null, "Backup & Restore", "settings/spotify_import"),
     SearchableSetting(
@@ -1934,7 +1880,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
       "Account",
       "settings/account",
     ),
-    SearchableSetting("Add another account", null, "Account", "settings/account"),
     SearchableSetting("Edit Discord Profile", null, "Discord", "settings/discord"),
     SearchableSetting(stringResource(R.string.preview), null, "Discord", "settings/discord"),
     SearchableSetting(stringResource(R.string.not_logged_in), null, "LastFM", "settings/lastfm"),
@@ -2046,12 +1991,6 @@ fun getAllSearchableSettings(): List<SearchableSetting> {
           "Manage disliked songs",
           "Content",
           "settings/content",
-        ),
-        SearchableSetting(
-          "Add another account",
-          "Add a new account",
-          "Account",
-          "settings/account",
         ),
         SearchableSetting(
           "Spotify",

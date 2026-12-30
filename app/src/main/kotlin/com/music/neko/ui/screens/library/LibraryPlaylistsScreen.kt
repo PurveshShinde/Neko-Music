@@ -167,16 +167,7 @@ fun LibraryPlaylistsScreen(
   val scrollToTop =
     backStackEntry?.savedStateHandle?.getStateFlow("scrollToTop", false)?.collectAsState()
 
-  val (innerTubeCookie) = rememberPreference(InnerTubeCookieKey, "")
-  val isLoggedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
-
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
-
-  LaunchedEffect(Unit) {
-    if (ytmSync) {
-      withContext(Dispatchers.IO) { viewModel.sync() }
-    }
-  }
+  val isLoggedIn = false
 
   LaunchedEffect(scrollToTop?.value) {
     if (scrollToTop?.value == true) {

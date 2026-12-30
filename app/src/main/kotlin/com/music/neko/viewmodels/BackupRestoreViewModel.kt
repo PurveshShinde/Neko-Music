@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.work.WorkManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import neko.music.app.MainActivity
 import neko.music.app.R
@@ -14,19 +16,23 @@ import neko.music.app.db.entities.ArtistEntity
 import neko.music.app.db.entities.Song
 import neko.music.app.db.entities.SongEntity
 import neko.music.app.extensions.div
-import neko.music.app.extensions.tryOrNull
 import neko.music.app.extensions.zipInputStream
 import neko.music.app.extensions.zipOutputStream
 import neko.music.app.playback.MusicService
 import neko.music.app.playback.MusicService.Companion.PERSISTENT_QUEUE_FILE
 import neko.music.app.utils.AutoBackupResult
 import neko.music.app.utils.BackupCoordinator
+import neko.music.app.utils.SyncUtils
 import neko.music.app.utils.reportException
 import java.io.FileInputStream
 import java.util.zip.ZipEntry
 import javax.inject.Inject
 import kotlin.system.exitProcess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -45,11 +51,28 @@ data class ConvertedSongLog(
 
 @HiltViewModel
 class BackupRestoreViewModel
-@Inject
-constructor(
+private constructor(
   val database: MusicDatabase,
   private val backupCoordinator: BackupCoordinator,
+  private val syncUtils: SyncUtils?,
+  @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) : ViewModel() {
+
+  @Inject
+  constructor(
+    database: MusicDatabase,
+    backupCoordinator: BackupCoordinator,
+    syncUtils: SyncUtils,
+  ) : this(database, backupCoordinator, syncUtils, Unit)
+
+  constructor(
+    database: MusicDatabase,
+    backupCoordinator: BackupCoordinator,
+  ) : this(database, backupCoordinator, null, Unit)
+
+  fun launchRestore(context: Context, uri: Uri) {
+    viewModelScope.launch { restore(context, uri) }
+  }
 
   suspend fun backup(context: Context, uri: Uri) =
     withContext(Dispatchers.IO) {
@@ -73,132 +96,305 @@ constructor(
   suspend fun restore(context: Context, uri: Uri) =
     withContext(Dispatchers.IO) {
       backupCoordinator.withBackupLock {
-        runCatching {
+        val tempDir = java.io.File(context.cacheDir, "restore_staging_${System.nanoTime()}").apply {
+          mkdirs()
+        }
+        val stagedDbTemp = java.io.File(tempDir, InternalDatabase.DB_NAME)
+        val stagedSettingsTemp = java.io.File(tempDir, SETTINGS_FILENAME)
+        var dbDirectoryStaging: java.io.File? = null
+        var dbRollbackFile: java.io.File? = null
+        var settingsRollbackFile: java.io.File? = null
+        try {
           Timber.tag("RESTORE").i("Starting restore from URI: $uri")
-          context.applicationContext.contentResolver.openInputStream(uri)?.use { raw ->
-            raw.zipInputStream().use { inputStream ->
-              var entry = tryOrNull { inputStream.nextEntry }
-              var foundAny = false
-              while (entry != null) {
-                Timber.tag("RESTORE").i("Found zip entry: ${entry.name}")
-                when (entry.name) {
-                  SETTINGS_FILENAME -> {
-                    Timber.tag("RESTORE").i("Restoring settings to datastore")
-                    foundAny = true
-                    (context.filesDir / "datastore" / SETTINGS_FILENAME).outputStream().use {
-                      outputStream ->
-                      inputStream.copyTo(outputStream)
-                    }
-                    java.io.File(context.filesDir, "clear_export_state").createNewFile()
-                  }
-                  InternalDatabase.DB_NAME -> {
-                    Timber.tag("RESTORE").i("Restoring DB (entry = ${entry.name})")
-                    foundAny = true
-
-                    val tempFile = java.io.File(context.cacheDir, "temp_restore.db")
-                    java.io.FileOutputStream(tempFile).use { outputStream ->
-                      inputStream.copyTo(outputStream)
-                    }
-
-                    var backupVersion = 0
-                    runCatching {
-                      java.io.RandomAccessFile(tempFile, "r").use { raf ->
-                        raf.seek(60)
-                        backupVersion = raf.readInt()
+          var hasDbEntry = false
+          var hasSettingsEntry = false
+          val opened =
+            context.applicationContext.contentResolver.openInputStream(uri)?.use { raw ->
+              raw.zipInputStream().use { inputStream ->
+                var entry = inputStream.nextEntry
+                while (entry != null) {
+                  Timber.tag("RESTORE").i("Found zip entry: ${entry.name}")
+                  when (entry.name) {
+                    SETTINGS_FILENAME -> {
+                      hasSettingsEntry = true
+                      java.io.FileOutputStream(stagedSettingsTemp).use { outputStream ->
+                        inputStream.copyTo(outputStream)
+                        outputStream.fd.sync()
+                      }
+                      if (stagedSettingsTemp.length() <= 0L) {
+                        throw IllegalArgumentException("Backup settings entry is empty")
                       }
                     }
-
-                    val currentVersion = database.openHelper.writableDatabase.version
-                    if (backupVersion > currentVersion) {
-                      Timber.tag("RESTORE")
-                        .e("Backup version ($backupVersion) > current version ($currentVersion)")
-                      withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.restore_failed) +
-                              ": Backup is from a newer app version.",
-                            Toast.LENGTH_LONG
-                          )
-                          .show()
+                    InternalDatabase.DB_NAME -> {
+                      hasDbEntry = true
+                      java.io.FileOutputStream(stagedDbTemp).use { outputStream ->
+                        inputStream.copyTo(outputStream)
+                        outputStream.fd.sync()
                       }
-                      tempFile.delete()
-                      return@withBackupLock
+                      if (stagedDbTemp.length() <= 0L) {
+                        throw IllegalArgumentException("Backup database entry is empty")
+                      }
                     }
-
-                    try {
-                      val dbPath = database.openHelper.writableDatabase.path
-                      database.checkpoint()
-                      database.close()
-                      Timber.tag("RESTORE").i("Overwriting DB at path: $dbPath")
-
-                      val dbFile = java.io.File(dbPath)
-                      val walFile = java.io.File(dbPath + "-wal")
-                      val shmFile = java.io.File(dbPath + "-shm")
-
-                      if (walFile.exists()) {
-                        walFile.delete()
-                        Timber.tag("RESTORE").i("Deleted existing WAL file")
-                      }
-                      if (shmFile.exists()) {
-                        shmFile.delete()
-                        Timber.tag("RESTORE").i("Deleted existing SHM file")
-                      }
-
-                      tempFile.copyTo(dbFile, overwrite = true)
-                      tempFile.delete()
-                      Timber.tag("RESTORE").i("DB overwrite complete")
-                    } catch (e: Exception) {
-                      Timber.tag("RESTORE")
-                        .e(e, "Due to new architecture this backup can't be restored")
-                      withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            context,
-                            "Due to new architecture, this backup can't be restored",
-                            Toast.LENGTH_LONG
-                          )
-                          .show()
-                      }
-                      tempFile.delete()
-                      return@withBackupLock
+                    else -> {
+                      Timber.tag("RESTORE").i("Skipping unexpected entry: ${entry.name}")
                     }
                   }
-                  else -> {
-                    Timber.tag("RESTORE").i("Skipping unexpected entry: ${entry.name}")
-                  }
+                  inputStream.closeEntry()
+                  entry = inputStream.nextEntry
                 }
-                entry = tryOrNull { inputStream.nextEntry }
-              }
-              if (!foundAny) {
-                Timber.tag("RESTORE").w("No expected entries found in archive")
+                true
               }
             }
-          } ?: run { Timber.tag("RESTORE").e("Could not open input stream for uri: $uri") }
 
-          withContext(Dispatchers.Main) {
-            context.stopService(Intent(context, MusicService::class.java))
-            context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
-            val restartIntent =
-              Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-              }
-            context.startActivity(restartIntent)
-            exitProcess(0)
+          if (opened == null || (!hasDbEntry && !hasSettingsEntry)) {
+            if (opened == null) {
+              Timber.tag("RESTORE").e("Could not open input stream for uri: $uri")
+            } else {
+              Timber.tag("RESTORE").w("No expected entries found in archive")
+            }
+            withContext(Dispatchers.Main) {
+              Toast.makeText(
+                  context,
+                  safeString(context, R.string.restore_failed, "Restore failed"),
+                  Toast.LENGTH_LONG,
+                )
+                .show()
+            }
+            return@withBackupLock
           }
-        }
-        .onFailure {
-          reportException(it)
-          Timber.tag("RESTORE").e(it, "Due to new architecture this backup can't be restored")
+
+          var preparedDbFile: java.io.File? = null
+          if (hasDbEntry) {
+            if (!BackupCoordinator.hasSqliteMagicHeader(stagedDbTemp)) {
+              throw IllegalArgumentException("Backup database is not a valid SQLite file")
+            }
+            val backupVersion = BackupCoordinator.readSqliteUserVersion(stagedDbTemp) ?: 0
+            val currentVersion = database.openHelper.writableDatabase.version
+            if (backupVersion <= 0) {
+              throw IllegalArgumentException("Backup database schema version is invalid ($backupVersion)")
+            }
+            if (backupVersion > currentVersion) {
+              Timber.tag("RESTORE")
+                .e("Backup version ($backupVersion) > current version ($currentVersion)")
+              withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    safeString(context, R.string.restore_failed, "Restore failed") +
+                      ": Backup is from a newer app version.",
+                    Toast.LENGTH_LONG
+                  )
+                  .show()
+              }
+              return@withBackupLock
+            }
+
+            // Stage in DB directory before closing the singleton database so any I/O or space
+            // failure aborts safely without disrupting active concurrent DB users.
+            val dbPath =
+              database.openHelper.writableDatabase.path
+                ?: throw IllegalStateException("Database path unavailable")
+            val dbFile = java.io.File(dbPath)
+            val dbDir = dbFile.parentFile ?: context.filesDir
+            val staging = java.io.File(dbDir, ".${dbFile.name}.restore_tmp")
+            val rollback = java.io.File(dbDir, ".${dbFile.name}.rollback")
+            staging.delete()
+            rollback.delete()
+            dbDirectoryStaging = staging
+            dbRollbackFile = rollback
+            preparedDbFile = dbFile
+
+            val requiredBytes =
+              stagedDbTemp.length() +
+                (if (dbFile.exists()) dbFile.length() else 0L) +
+                (if (hasSettingsEntry) stagedSettingsTemp.length() else 0L)
+            if (dbDir.usableSpace < requiredBytes) {
+              throw java.io.IOException("Insufficient storage space to restore backup")
+            }
+            stagedDbTemp.inputStream().use { input ->
+              staging.outputStream().use { output ->
+                input.copyTo(output)
+                output.fd.sync()
+              }
+            }
+            if (
+              !BackupCoordinator.hasSqliteMagicHeader(staging) ||
+                staging.length() != stagedDbTemp.length()
+            ) {
+              throw java.io.IOException("Database staging verification failed")
+            }
+          }
+
+          // Commit phase: NonCancellable ensures UI navigation cannot leave DB/settings half-swapped.
+          withContext(NonCancellable) {
+            // Quiesce background writers before checkpointing/closing DB and replacing settings.
+            syncUtils?.cancelAllSyncs()
+            runCatching { WorkManager.getInstance(context).cancelUniqueWork("NewEpisodesWorker") }
+            withContext(Dispatchers.Main) {
+              context.stopService(Intent(context, MusicService::class.java))
+            }
+
+            val datastoreDir = context.filesDir / "datastore"
+            val settingsTargetFile = datastoreDir / SETTINGS_FILENAME
+            if (hasSettingsEntry && settingsTargetFile.exists()) {
+              if (!datastoreDir.exists()) datastoreDir.mkdirs()
+              val settingsRb = java.io.File(datastoreDir, ".$SETTINGS_FILENAME.rollback")
+              settingsRollbackFile = settingsRb
+              settingsTargetFile.inputStream().use { input ->
+                settingsRb.outputStream().use { output ->
+                  input.copyTo(output)
+                  output.fd.sync()
+                }
+              }
+            }
+
+            var closedSingletonDb = false
+            var settingsApplied = false
+            try {
+              if (hasDbEntry && preparedDbFile != null && dbDirectoryStaging != null && dbRollbackFile != null) {
+                database.checkpoint()
+                if (preparedDbFile.exists()) {
+                  preparedDbFile.inputStream().use { input ->
+                    dbRollbackFile.outputStream().use { output ->
+                      input.copyTo(output)
+                      output.fd.sync()
+                    }
+                  }
+                }
+
+                database.close()
+                closedSingletonDb = true
+                Timber.tag("RESTORE").i("Overwriting DB at path: ${preparedDbFile.path}")
+
+                val walFile = java.io.File("${preparedDbFile.path}-wal")
+                val shmFile = java.io.File("${preparedDbFile.path}-shm")
+                if (walFile.exists() && !walFile.delete()) {
+                  throw java.io.IOException("Failed deleting WAL file before database swap")
+                }
+                if (shmFile.exists() && !shmFile.delete()) {
+                  throw java.io.IOException("Failed deleting SHM file before database swap")
+                }
+
+                if (!dbDirectoryStaging.renameTo(preparedDbFile)) {
+                  dbDirectoryStaging.copyTo(preparedDbFile, overwrite = true)
+                  dbDirectoryStaging.delete()
+                }
+                if (!BackupCoordinator.hasSqliteMagicHeader(preparedDbFile)) {
+                  throw java.io.IOException("Restored database failed final verification")
+                }
+                Timber.tag("RESTORE").i("DB overwrite complete")
+              }
+
+              // Apply settings only after DB swap succeeds so a DB failure never leaves mismatched settings.
+              if (hasSettingsEntry) {
+                applyRestoredSettings(context, stagedSettingsTemp)
+                settingsApplied = true
+              }
+
+              dbRollbackFile?.delete()
+              settingsRollbackFile?.delete()
+              withContext(Dispatchers.Main) { restartAppAfterRestore(context, clearQueue = true) }
+            } catch (swapError: Exception) {
+              Timber.tag("RESTORE").e(swapError, "Restore commit failed; rolling back")
+              if (settingsApplied) {
+                settingsRollbackFile?.takeIf { it.exists() }?.let { rb ->
+                  runCatching {
+                    if (!rb.renameTo(settingsTargetFile)) {
+                      rb.copyTo(settingsTargetFile, overwrite = true)
+                      rb.delete()
+                    }
+                  }.onFailure { Timber.tag("RESTORE").e(it, "Settings rollback failed") }
+                }
+              }
+              if (closedSingletonDb && preparedDbFile != null) {
+                dbRollbackFile
+                  ?.takeIf { it.exists() && BackupCoordinator.hasSqliteMagicHeader(it) }
+                  ?.let { rollback ->
+                    runCatching {
+                      if (!rollback.renameTo(preparedDbFile)) {
+                        rollback.copyTo(preparedDbFile, overwrite = true)
+                        rollback.delete()
+                      }
+                    }.onFailure { rollbackErr ->
+                      Timber.tag("RESTORE").e(rollbackErr, "Database rollback copy failed")
+                    }
+                  }
+              }
+              withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    safeString(context, R.string.restore_failed, "Restore failed"),
+                    Toast.LENGTH_LONG,
+                  )
+                  .show()
+                if (closedSingletonDb) {
+                  delay(1200L)
+                  // Restart cleanly because Room cannot reopen an invalidated closed singleton.
+                  restartAppAfterRestore(context, clearQueue = false)
+                }
+              }
+              return@withContext
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          reportException(e)
+          Timber.tag("RESTORE").e(e, "Failed to restore backup")
           withContext(Dispatchers.Main) {
             Toast.makeText(
                 context,
-                "Due to new architecture, this backup can't be restored",
-                Toast.LENGTH_SHORT
+                safeString(context, R.string.restore_failed, "Restore failed"),
+                Toast.LENGTH_LONG,
               )
               .show()
           }
+        } finally {
+          tempDir.deleteRecursively()
+          dbDirectoryStaging?.let { if (it.exists()) it.delete() }
+          dbRollbackFile?.let { if (it.exists()) it.delete() }
+          settingsRollbackFile?.let { if (it.exists()) it.delete() }
         }
       }
     }
+
+  private fun safeString(context: Context, resId: Int, fallback: String): String =
+    try {
+      context.getString(resId)
+    } catch (_: android.content.res.Resources.NotFoundException) {
+      fallback
+    }
+
+  private fun applyRestoredSettings(context: Context, stagedSettingsTemp: java.io.File) {
+    Timber.tag("RESTORE").i("Restoring settings to datastore")
+    val datastoreDir = context.filesDir / "datastore"
+    if (!datastoreDir.exists()) datastoreDir.mkdirs()
+    val targetFile = datastoreDir / SETTINGS_FILENAME
+    val staging = java.io.File(datastoreDir, ".$SETTINGS_FILENAME.tmp")
+    stagedSettingsTemp.inputStream().use { input ->
+      staging.outputStream().use { output ->
+        input.copyTo(output)
+        output.fd.sync()
+      }
+    }
+    if (!staging.renameTo(targetFile)) {
+      staging.copyTo(targetFile, overwrite = true)
+      staging.delete()
+    }
+    java.io.File(context.filesDir, "clear_export_state").createNewFile()
+  }
+
+  private fun restartAppAfterRestore(context: Context, clearQueue: Boolean) {
+    context.stopService(Intent(context, MusicService::class.java))
+    if (clearQueue) {
+      context.filesDir.resolve(PERSISTENT_QUEUE_FILE).delete()
+    }
+    val restartIntent =
+      Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+      }
+    context.startActivity(restartIntent)
+    exitProcess(0)
+  }
 
   suspend fun previewCsvFile(context: Context, uri: Uri): CsvImportState =
     withContext(Dispatchers.IO) {

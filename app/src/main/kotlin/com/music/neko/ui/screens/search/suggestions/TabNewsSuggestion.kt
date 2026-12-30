@@ -1,4 +1,4 @@
-﻿package neko.music.app.ui.screens.search.suggestions
+package neko.music.app.ui.screens.search.suggestions
 
 import neko.music.app.R
 
@@ -91,22 +91,12 @@ fun SuggestionsTabContent(
     modifier = Modifier.fillMaxSize()
   ) {
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
-      if (
-        isLoading &&
-          !isManualLoading &&
-          suggestionTracks == null &&
-          suggestionArtists == null &&
-          suggestionAlbums == null &&
-          suggestionVideos == null
-      ) {
-        item {
-          Box(
-            modifier = Modifier.fillMaxWidth().height(300.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            CircularWavyProgressIndicator()
-          }
-        }
+      val showInitialTracksSkeleton = suggestionTracks == null && (isLoading || isManualLoading)
+      val showInitialArtistsSkeleton = suggestionArtists == null && (isLoading || isManualLoading)
+      val showInitialAlbumsSkeleton = suggestionAlbums == null && (isLoading || isManualLoading)
+
+      if (showInitialTracksSkeleton) {
+        item(key = "skeleton_top_tracks") { TrendingTracksSkeletonSection() }
       }
 
       suggestionTracks?.let { tracks ->
@@ -133,6 +123,12 @@ fun SuggestionsTabContent(
         }
       }
 
+      if (showInitialArtistsSkeleton) {
+        item(key = "skeleton_trending_artists") {
+          HorizontalCardsSkeletonSection(showSubtitleLine = false)
+        }
+      }
+
       suggestionArtists?.let { artists ->
         item {
           TopArtistsSection(
@@ -147,6 +143,12 @@ fun SuggestionsTabContent(
               viewModel.navigateToArtist(artist, navController)
             }
           )
+        }
+      }
+
+      if (showInitialAlbumsSkeleton) {
+        item(key = "skeleton_trending_albums") {
+          HorizontalCardsSkeletonSection(showSubtitleLine = true)
         }
       }
 
@@ -363,9 +365,11 @@ fun TrendingAppleMusicSection(
                   contentDescription = null,
                   contentScale = ContentScale.Crop,
                   loading = {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                      LoadingIndicator()
-                    }
+                    Box(
+                      Modifier.fillMaxSize()
+                        .shimmer()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                    )
                   },
                   modifier = Modifier.clip(RoundedCornerShape(12.dp)).size(52.dp)
                 )
@@ -723,6 +727,138 @@ fun TrendingVideosSection(
             color = Color.White.copy(alpha = 0.7f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TrendingTracksSkeletonSection() {
+  val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
+  Column(modifier = Modifier.fillMaxWidth().shimmer()) {
+    Box(
+      modifier =
+        Modifier.padding(horizontal = 16.dp)
+          .padding(top = 32.dp)
+          .width(190.dp)
+          .height(24.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(placeholderColor)
+    )
+    Spacer(Modifier.height(6.dp))
+    Box(
+      modifier =
+        Modifier.padding(horizontal = 16.dp)
+          .width(120.dp)
+          .height(14.dp)
+          .clip(RoundedCornerShape(4.dp))
+          .background(placeholderColor)
+    )
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      repeat(5) { index ->
+        val shape =
+          when (index) {
+            0 -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 2.dp, bottomEnd = 2.dp)
+            4 -> RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+            else -> RoundedCornerShape(2.dp)
+          }
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(vertical = 1.dp)
+              .clip(shape)
+              .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+              .padding(horizontal = 8.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier =
+              Modifier.padding(horizontal = 8.dp)
+                .width(20.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(placeholderColor)
+          )
+          Box(
+            modifier =
+              Modifier.size(52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(placeholderColor)
+          )
+          Column(
+            modifier = Modifier.weight(1f).padding(start = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(0.65f)
+                  .height(16.dp)
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(placeholderColor)
+            )
+            Box(
+              modifier =
+                Modifier.fillMaxWidth(0.45f)
+                  .height(12.dp)
+                  .clip(RoundedCornerShape(4.dp))
+                  .background(placeholderColor)
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HorizontalCardsSkeletonSection(showSubtitleLine: Boolean) {
+  val placeholderColor = MaterialTheme.colorScheme.surfaceVariant
+  Column(modifier = Modifier.fillMaxWidth().shimmer()) {
+    Box(
+      modifier =
+        Modifier.padding(horizontal = 16.dp)
+          .padding(top = 16.dp)
+          .width(160.dp)
+          .height(22.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(placeholderColor)
+    )
+    LazyRow(
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+      userScrollEnabled = false,
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(top = 8.dp, bottom = if (showSubtitleLine) 16.dp else 0.dp),
+    ) {
+      items(5) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier.width(120.dp),
+        ) {
+          Box(
+            modifier =
+              Modifier.size(120.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(placeholderColor)
+          )
+          Spacer(Modifier.height(8.dp))
+          Box(
+            modifier =
+              Modifier.width(96.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(placeholderColor)
+          )
+          Spacer(Modifier.height(6.dp))
+          Box(
+            modifier =
+              Modifier.width(if (showSubtitleLine) 72.dp else 56.dp)
+                .height(11.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(placeholderColor)
           )
         }
       }

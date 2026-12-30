@@ -223,14 +223,11 @@ fun BottomPlaylistScreen(
         TextButton(
           onClick = {
             showRemoveDownloadDialog = false
-            songs!!.forEach { song ->
-              DownloadService.sendRemoveDownload(
-                context,
-                ExoDownloadService::class.java,
-                song.song.id,
-                false,
-              )
-            }
+            neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+              context = context,
+              playlistName = name,
+              songIds = songs!!.map { it.song.id },
+            )
           },
         ) {
           Text(text = stringResource(android.R.string.ok))
@@ -633,33 +630,22 @@ private fun BottomPlaylistHeader(
                 onQueue = { playerConnection.addToQueue(songs.map { it.toMediaItem() }) },
                 onDownload = {
                   val downloads = downloadUtil.downloads.value
-                  val missingSongs =
-                    songs.filter { song -> !DownloadUtil.hasDownload(song.id, downloads) }
-                  if (missingSongs.isNotEmpty()) {
-                    missingSongs.forEach { song ->
-                      val downloadRequest =
-                        DownloadRequest.Builder(song.id, song.id.toUri())
-                          .setCustomCacheKey(song.id)
-                          .setData(song.title.toByteArray())
-                          .build()
-                      DownloadService.sendAddDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        downloadRequest,
-                        false,
-                      )
-                    }
+                  val hasMissing = songs.any { !DownloadUtil.hasDownload(it.id, downloads) }
+                  if (hasMissing) {
+                    neko.music.app.playback.DownloadHelper.enqueuePlaylistSongs(
+                      context = context,
+                      downloadUtil = downloadUtil,
+                      playlistName = name,
+                      songs = songs,
+                    )
                   } else if (downloadState == Download.STATE_COMPLETED) {
                     onShowRemoveDownloadDialog()
                   } else {
-                    songs.forEach { song ->
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        song.id,
-                        false,
-                      )
-                    }
+                    neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+                      context = context,
+                      playlistName = name,
+                      songIds = songs.map { it.id },
+                    )
                   }
                 },
                 onDismiss = { menuState.dismiss() }

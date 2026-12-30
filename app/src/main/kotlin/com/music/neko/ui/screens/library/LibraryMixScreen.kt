@@ -113,7 +113,7 @@ fun LibraryMixScreen(
   val sortDescending = mixPrefs.sortDescending
   val onSortDescendingChange: (Boolean) -> Unit = viewModel::setSortDescending
   val gridItemSize = mixPrefs.gridItemSize
-  val ytmSync = mixPrefs.ytmSync
+  val ytmSync = false
 
   val topSize = mixPrefs.topSize
   val likedPlaylist =

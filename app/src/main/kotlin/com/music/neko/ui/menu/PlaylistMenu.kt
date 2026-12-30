@@ -97,8 +97,7 @@ fun PlaylistMenu(
   val dbPlaylist by database.playlist(playlist.id).collectAsState(initial = playlist)
   var songs by remember { mutableStateOf(emptyList<Song>()) }
 
-  val (innerTubeCookie) = rememberPreference(InnerTubeCookieKey, "")
-  val isSignedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
+  val isSignedIn = false
   var isSyncing by remember { mutableStateOf(false) }
   var syncedCount by remember { mutableIntStateOf(0) }
   var isSyncComplete by remember { mutableStateOf(false) }
@@ -148,17 +147,12 @@ fun PlaylistMenu(
                 )
                 .show()
             } else {
-              songs.forEach { song ->
-                AudioExportService.start(
-                  context = context,
-                  songId = song.id,
-                  songTitle = song.song.title,
-                  songArtist = song.artists.joinToString { it.name },
-                  songAlbum = song.album?.title ?: "",
-                  artworkUrl = song.song.thumbnailUrl ?: "",
-                  targetDirectoryUri = exportDirectoryUri,
-                )
-              }
+              neko.music.app.playback.DownloadHelper.exportPlaylistTargets(
+                context = context,
+                playlistName = playlist.playlist.name,
+                songs = songs.map(neko.music.app.playback.DownloadHelper::toDownloadTarget),
+                targetDirectoryUri = exportDirectoryUri,
+              )
             }
           }
         ) {
@@ -212,9 +206,6 @@ fun PlaylistMenu(
         database.query {
           update(playlist.playlist.copy(name = name, lastUpdateTime = LocalDateTime.now()))
         }
-        coroutineScope.launch(Dispatchers.IO) {
-          playlist.playlist.browseId?.let { YouTube.renamePlaylist(it, name) }
-        }
       },
     )
   }
@@ -241,14 +232,11 @@ fun PlaylistMenu(
         TextButton(
           onClick = {
             showRemoveDownloadDialog = false
-            songs.forEach { song ->
-              DownloadService.sendRemoveDownload(
-                context,
-                ExoDownloadService::class.java,
-                song.id,
-                false,
-              )
-            }
+            neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+              context = context,
+              playlistName = playlist.playlist.name,
+              songIds = songs.map { it.id },
+            )
           },
         ) {
           Text(text = stringResource(android.R.string.ok))
@@ -278,6 +266,10 @@ fun PlaylistMenu(
           onClick = {
             showDeletePlaylistDialog = false
             onDismiss()
+            neko.music.app.playback.DownloadHelper.deletePlaylist(
+              context = context,
+              playlistName = playlist.playlist.name,
+            )
             database.transaction {
               if (playlist.playlist.bookmarkedAt != null) {
 
@@ -612,19 +604,12 @@ fun PlaylistMenu(
                         )
                       },
                       onClick = {
-                        songs.forEach { song ->
-                          val downloadRequest =
-                            DownloadRequest.Builder(song.id, song.id.toUri())
-                              .setCustomCacheKey(song.id)
-                              .setData(song.song.title.toByteArray())
-                              .build()
-                          DownloadService.sendAddDownload(
-                            context,
-                            ExoDownloadService::class.java,
-                            downloadRequest,
-                            false,
-                          )
-                        }
+                        neko.music.app.playback.DownloadHelper.enqueuePlaylistSongs(
+                          context = context,
+                          downloadUtil = downloadUtil,
+                          playlistName = playlist.playlist.name,
+                          songs = songs,
+                        )
                       }
                     )
                   }
@@ -677,17 +662,12 @@ fun PlaylistMenu(
                             )
                             .show()
                         } else {
-                          songs.forEach { song ->
-                            AudioExportService.start(
-                              context = context,
-                              songId = song.id,
-                              songTitle = song.song.title,
-                              songArtist = song.artists.joinToString { it.name },
-                              songAlbum = song.album?.title ?: "",
-                              artworkUrl = song.song.thumbnailUrl ?: "",
-                              targetDirectoryUri = exportDirectoryUri,
-                            )
-                          }
+                          neko.music.app.playback.DownloadHelper.exportPlaylistTargets(
+                            context = context,
+                            playlistName = playlist.playlist.name,
+                            songs = songs.map(neko.music.app.playback.DownloadHelper::toDownloadTarget),
+                            targetDirectoryUri = exportDirectoryUri,
+                          )
                         }
                       }
                     )

@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Automatic MP3 Download Export & Playlist Folder Organization:** Automatically exports completed individual song downloads to `downloads/<Song>.mp3` and playlist downloads to `downloads/<PlaylistName>/<Song>.mp3` when a Storage Folder is configured (`DownloadHelper`, `DownloadUtil`, `AudioExportService`), tracking exported files in `download_folder_manifest.json`, resolving filename collisions with short track-ID suffixes, and reconciling external file/folder deletions on resume.
+- **Fast Cache-Backed Export & Immediate Folder Visibility:** Reuses already-downloaded audio bytes directly from `downloadCache` / `playerCache` in `AudioExportService` instead of re-downloading over the network, reads track year from Room with bounded concurrent metadata/artwork fetching, notifies MediaStore (`MediaScannerConnection.scanFile`) and SAF directory observers immediately after writing, and synchronizes download completion notifications with actual file export completion.
+- **Consolidated Download & Playlist Toast Notifications:** Added `DownloadPromptController` to coordinate single-song and logical playlist download/deletion toasts without duplicate flashes or per-song toast spam during playlist batches.
+- **Home & Search Shimmer Skeletons and Artwork Fallbacks:** Added a 3-card Hero Carousel placeholder, chip-row shimmer loading, Hero Carousel artwork loading shimmer (`HomeScreen`), structured Search Suggestions skeletons (`TrendingTracksSkeletonSection`, `HorizontalCardsSkeletonSection` in `TabNewsSuggestion`), and `music_note` fallback icons on missing or errored thumbnails (`HomeScreen`, `ItemThumbnail`, `LocalThumbnail`).
+- **Night Theme Splash Styling:** Added `values-night/styles.xml` with a pitch-black `#000000` window background and transparent status/navigation bars to avoid bright launch flashes.
+- **Unit Test Coverage:** Added `DownloadHelperTest` (including Robolectric `DocumentsProvider` SAF export tests and `SimpleCache` export tests), `Batch1DatabaseAndBackupTest`, `Batch1ReviewRegressionTest`, `StartupOptimizationTest`, `DataStoreCorruptionRecoveryTest`, and expanded `ExportTaskQueueTest`.
+
+### Changed
+- **Hero Carousel & Home UI Polish:** Refined Hero Carousel card sizing, padding, 2-line title wrapping, bounded `720px` artwork decode size, and smooth `graphicsLayer` alpha fading (`computeHeroCarouselOverlayAlpha`) on side cards' gradient, active badge, and text overlays; temporarily disabled the Winter Snowfall overlay and its Settings toggle (`AppearanceSettings`, `MainActivity`) to reduce idle UI/animation overhead.
+- **Account & Integration Focus (Removed Google/YouTube Music Sign-In & Firebase):** Simplified the top-bar Settings button, quick menu (`SettingDialoge`), and `AccountSettingsScreen` into **Account & Integration** (`Subsonic, Jellyfin, Spotify, Discord & Last.fm`), removed Google/YTM login, account switcher, `UseLoginForBrowse`, `ytmSync`, and `Sync playlist` UI toggles across Home/Library/Playlist/Dialogs, redirected legacy `"account"` / `"login"` routes safely (`NavigationBuilder`), and cleared legacy stored Google credentials on startup. Removed the `google-services` Gradle plugin, `google-services.json`, and GMS Firebase Analytics dependencies.
+- **Cold Startup, Low-Spec & Older-Device Stability:**
+  - Bounded native `installSplashScreen()` retention (`180ms` hard cap with `120ms` `preloadPreferenceCache` warm-up and `withFrameNanos` first-frame gate) so slower storage devices never hang on the splash screen (`MainActivity`).
+  - Added `DataStore` corruption recovery (`createSettingsCorruptionHandler` restoring safe empty defaults instead of crashing) and exception-guarded preference reads/writes (`DataStore`, `DataStoreCompose`), plus local-first non-blocking Home initialization (`isInitialLocalReady`, `initialLocalHeroSongs`, nullable `LocalPlayerConnection` guards in `HomeScreen` / `AlbumGridItem` / `YouTubeGridItem`, and a `15s` timeout on `YouTube.explore()`).
+  - Hardened `PoTokenWebView` / `PoTokenGenerator` for older WebView implementations and slow threads: dispatched `WebView` teardown safely to the main `Looper`, prevented duplicate continuation resumes with `AtomicBoolean` (`initCompleted`, `isClosed`), isolated concurrent JS callbacks via unique `requestId`s, closed HTTP bodies safely, and tracked `generatorEpoch` across timeouts.
+  - Preserved `PlayerConnection` and `ListenTogether` across `MainActivity.onStop`/`onStart` (pausing only SponsorBlock polling), guarded `MainActivity` service bind/unbind and retry jobs, scoped `PlayerConnection` coroutines to a disposable `connectionScope`, and safely released `MusicService`'s self-`MediaController` future on teardown.
+  - Added atomic temp-directory staging, SQLite header validation, and automatic rollback for manual backup restores (`BackupRestoreViewModel`) under `BackupCoordinator.withBackupLock`.
+
+### Fixed
+- **SAF Export & Foreground Service Reliability:** Removed unreliable `DocumentFile.canWrite()` checks on SAF directories, replaced SAF `DocumentFile.length()` verification with copied byte-count verification (`copyExport(): Long`) with safe zero-byte cleanup, added persisted SAF permission and URI-scheme diagnostics without altering user preferences, promoted `AudioExportService` consistently via `ContextCompat.startForegroundService()` + `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC)`, and surfaced genuine export failures with deduplicated notifications and stage logging.
+- **Export Queue & Uploaded Album Queries:** Keyed `ExportTaskQueue` by `(songId, subfolderName)` with exact `songId` cancellation (`cancelSongs`), and fixed `DatabaseDao` uploaded-album queries (`isUploaded = 1`, `LEFT JOIN song`).
+
+---
+
 ## [0.5.0] - 2026-12-28
 
 New Year 2027 countdown & celebration, seasonal winter snowfall, Lyrics Search (Beta), Material You updater polish, and In-App Library search fixes.

@@ -547,11 +547,10 @@ fun YouTubeSongMenu(
                     Icon(painter = painterResource(R.drawable.offline), contentDescription = null)
                   },
                   onClick = {
-                    DownloadService.sendRemoveDownload(
-                      context,
-                      ExoDownloadService::class.java,
-                      song.id,
-                      false,
+                    neko.music.app.playback.DownloadHelper.removeSongDownload(
+                      context = context,
+                      songId = song.id,
+                      songTitle = song.title,
                     )
                   }
                 )
@@ -564,11 +563,10 @@ fun YouTubeSongMenu(
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                   },
                   onClick = {
-                    DownloadService.sendRemoveDownload(
-                      context,
-                      ExoDownloadService::class.java,
-                      song.id,
-                      false,
+                    neko.music.app.playback.DownloadHelper.removeSongDownload(
+                      context = context,
+                      songId = song.id,
+                      songTitle = song.title,
                     )
                   }
                 )

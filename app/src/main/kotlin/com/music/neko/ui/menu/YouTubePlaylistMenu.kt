@@ -142,17 +142,12 @@ fun YouTubePlaylistMenu(
                 )
                 .show()
             } else {
-              songs.forEach { song ->
-                AudioExportService.start(
-                  context = context,
-                  songId = song.id,
-                  songTitle = song.title,
-                  songArtist = song.artists.joinToString { it.name },
-                  songAlbum = song.album?.name ?: "",
-                  artworkUrl = song.thumbnail ?: "",
-                  targetDirectoryUri = exportDirectoryUri,
-                )
-              }
+              neko.music.app.playback.DownloadHelper.exportPlaylistTargets(
+                context = context,
+                playlistName = playlist.title,
+                songs = songs.map(neko.music.app.playback.DownloadHelper::toDownloadTarget),
+                targetDirectoryUri = exportDirectoryUri,
+              )
             }
           }
         ) {
@@ -297,14 +292,11 @@ fun YouTubePlaylistMenu(
         TextButton(
           onClick = {
             showRemoveDownloadDialog = false
-            songs.forEach { song ->
-              DownloadService.sendRemoveDownload(
-                context,
-                ExoDownloadService::class.java,
-                song.id,
-                false
-              )
-            }
+            neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+              context = context,
+              playlistName = playlist.title,
+              songIds = songs.map { it.id },
+            )
           }
         ) {
           Text(text = stringResource(android.R.string.ok))
@@ -597,19 +589,12 @@ fun YouTubePlaylistMenu(
                         )
                       },
                       onClick = {
-                        songs.forEach { song ->
-                          val downloadRequest =
-                            DownloadRequest.Builder(song.id, song.id.toUri())
-                              .setCustomCacheKey(song.id)
-                              .setData(song.title.toByteArray())
-                              .build()
-                          DownloadService.sendAddDownload(
-                            context,
-                            ExoDownloadService::class.java,
-                            downloadRequest,
-                            false
-                          )
-                        }
+                        neko.music.app.playback.DownloadHelper.enqueuePlaylistSongItems(
+                          context = context,
+                          downloadUtil = downloadUtil,
+                          playlistName = playlist.title,
+                          songs = songs,
+                        )
                       }
                     )
                   }
@@ -662,17 +647,12 @@ fun YouTubePlaylistMenu(
                             )
                             .show()
                         } else {
-                          songs.forEach { song ->
-                            AudioExportService.start(
-                              context = context,
-                              songId = song.id,
-                              songTitle = song.title,
-                              songArtist = song.artists.joinToString { it.name },
-                              songAlbum = song.album?.name ?: "",
-                              artworkUrl = song.thumbnail ?: "",
-                              targetDirectoryUri = exportDirectoryUri,
-                            )
-                          }
+                          neko.music.app.playback.DownloadHelper.exportPlaylistTargets(
+                            context = context,
+                            playlistName = playlist.title,
+                            songs = songs.map(neko.music.app.playback.DownloadHelper::toDownloadTarget),
+                            targetDirectoryUri = exportDirectoryUri,
+                          )
                         }
                       }
                     )

@@ -38,17 +38,12 @@ import kotlinx.coroutines.withContext
 fun CreatePlaylistDialog(
   onDismiss: () -> Unit,
   initialTextFieldValue: String? = null,
-  allowSyncing: Boolean = true,
+  allowSyncing: Boolean = false,
   isLocal: Boolean = false,
   onPlaylistCreated: ((String) -> Unit)? = null,
 ) {
   val database = LocalDatabase.current
   val coroutineScope = rememberCoroutineScope()
-  var syncedPlaylist by remember { mutableStateOf(false) }
-  val context = LocalContext.current
-
-  val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
-  val isSignedIn = innerTubeCookie.isNotEmpty()
 
   TextFieldDialog(
     title = { Text(text = stringResource(R.string.create_playlist)) },
@@ -56,24 +51,10 @@ fun CreatePlaylistDialog(
     onDismiss = onDismiss,
     onDone = { playlistName ->
       coroutineScope.launch(Dispatchers.IO) {
-        val browseId =
-          if (syncedPlaylist && isSignedIn) {
-            val result = runCatching { YouTube.createPlaylist(playlistName) }
-            if (result.isFailure) {
-              withContext(Dispatchers.Main) {
-                Toast.makeText(context, R.string.sync_failed, Toast.LENGTH_SHORT).show()
-              }
-            }
-            result.getOrNull()
-          } else if (syncedPlaylist) {
-            Logger.getLogger("CreatePlaylistDialog").warning("Not signed in")
-            return@launch
-          } else null
-
         val playlistEntity =
           PlaylistEntity(
             name = playlistName,
-            browseId = browseId,
+            browseId = null,
             bookmarkedAt = LocalDateTime.now(),
             isEditable = true,
             isLocal = isLocal,
@@ -84,72 +65,5 @@ fun CreatePlaylistDialog(
         withContext(Dispatchers.Main) { onPlaylistCreated?.invoke(playlistEntity.id) }
       }
     },
-    extraContent = {
-      if (allowSyncing) {
-        Spacer(modifier = Modifier.padding(top = 16.dp))
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .clickable {
-                val isYtmSyncEnabled = context.isSyncEnabled()
-                if (!isSignedIn && !syncedPlaylist) {
-                  Toast.makeText(
-                      context,
-                      context.getString(R.string.not_logged_in_youtube),
-                      Toast.LENGTH_SHORT
-                    )
-                    .show()
-                } else if (!isYtmSyncEnabled) {
-                  Toast.makeText(
-                      context,
-                      context.getString(R.string.sync_disabled),
-                      Toast.LENGTH_SHORT
-                    )
-                    .show()
-                } else {
-                  syncedPlaylist = !syncedPlaylist
-                }
-              }
-              .padding(vertical = 8.dp),
-          verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(
-              text = stringResource(R.string.sync_playlist),
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-              text = stringResource(R.string.allows_for_sync_witch_youtube),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Switch(
-            checked = syncedPlaylist,
-            onCheckedChange = {
-              val isYtmSyncEnabled = context.isSyncEnabled()
-              if (!isSignedIn && !syncedPlaylist) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.not_logged_in_youtube),
-                    Toast.LENGTH_SHORT
-                  )
-                  .show()
-              } else if (!isYtmSyncEnabled) {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.sync_disabled),
-                    Toast.LENGTH_SHORT
-                  )
-                  .show()
-              } else {
-                syncedPlaylist = !syncedPlaylist
-              }
-            }
-          )
-        }
-      }
-    }
   )
 }

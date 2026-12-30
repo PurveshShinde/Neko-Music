@@ -17,12 +17,6 @@ plugins {
   alias(libs.plugins.protobufPlugin)
 }
 
-val hasGoogleServicesConfig = file("google-services.json").exists()
-
-if (hasGoogleServicesConfig) {
-  apply(plugin = "com.google.gms.google-services")
-}
-
 android {
   namespace = "neko.music.app"
   compileSdk = 37
@@ -302,10 +296,6 @@ dependencies {
   implementation(project(":audio-dsp"))
   implementation(project(":dsp-core"))
   implementation(project(":usbaudio"))
-
-  // Firebase - GMS flavor only (excluded from F-Droid / FOSS builds)
-  "gmsImplementation"(platform("com.google.firebase:firebase-bom:34.19.0"))
-  "gmsImplementation"("com.google.firebase:firebase-analytics")
 
   // GMS Location Services for high-accuracy weather AI context
   "gmsImplementation"(libs.play.services.location)

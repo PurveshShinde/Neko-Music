@@ -73,4 +73,41 @@ class ExportTaskQueueTest {
 
     assertEquals(1, exports)
   }
+
+  @Test
+  fun cancelSongsStopsMatchingExportsEvenWithUnderscoreIdsWithoutAffectingOthers() = runTest {
+    var idleCalls = 0
+    val neverFinish = CompletableDeferred<Unit>()
+    val exported = mutableListOf<String>()
+    val queue = ExportTaskQueue(this, { idleCalls++ }, StandardTestDispatcher(testScheduler))
+    queue.submit(key = "ab_12_Playlist", songId = "ab_12") { neverFinish.await() }
+    queue.submit(key = "ab_Playlist", songId = "ab") { exported.add("ab") }
+    queue.submit(key = "xy_99_Playlist", songId = "xy_99") { exported.add("xy_99") }
+    runCurrent()
+
+    queue.cancelSongs(setOf("ab_12", "xy_99"))
+    advanceUntilIdle()
+
+    assertEquals(listOf("ab"), exported)
+    assertEquals(1, idleCalls)
+    assertTrue(queue.isIdle)
+  }
+
+  @Test
+  fun sixSongPlaylistProcessesAllSixSongsSequentiallyBeforeIdle() = runTest {
+    var idleCalls = 0
+    val exported = mutableListOf<String>()
+    val queue = ExportTaskQueue(this, { idleCalls++ }, StandardTestDispatcher(testScheduler))
+    val songs = (1..6).map { "song_$it" }
+
+    songs.forEach { id ->
+      assertTrue(queue.submit(key = "${id}_Six Pack", songId = id) { exported.add(id) })
+      assertTrue(queue.containsKey("${id}_Six Pack"))
+    }
+    advanceUntilIdle()
+
+    assertEquals(songs, exported)
+    assertEquals(1, idleCalls)
+    assertTrue(queue.isIdle)
+  }
 }

@@ -364,14 +364,11 @@ fun LocalPlaylistScreen(
             if (!editable) {
               database.transaction { playlist?.id?.let { clearPlaylist(it) } }
             }
-            songs.forEach { song ->
-              DownloadService.sendRemoveDownload(
-                context,
-                ExoDownloadService::class.java,
-                song.song.id,
-                false
-              )
-            }
+            neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+              context = context,
+              playlistName = playlist?.playlist?.name.orEmpty(),
+              songIds = songs.map { it.song.id },
+            )
           }
         ) {
           Text(text = stringResource(android.R.string.ok))
@@ -398,6 +395,10 @@ fun LocalPlaylistScreen(
         TextButton(
           onClick = {
             showDeletePlaylistDialog = false
+            neko.music.app.playback.DownloadHelper.deletePlaylist(
+              context = context,
+              playlistName = playlist?.playlist?.name.orEmpty(),
+            )
             database.query { playlist?.let { delete(it.playlist) } }
             viewModel.viewModelScope.launch(Dispatchers.IO) {
               playlist?.playlist?.browseId?.let { YouTube.deletePlaylist(it) }
@@ -1331,33 +1332,23 @@ fun LocalPlaylistHeader(
               onModifyWithAi = { showAiModifyDialog = true },
               onDownload = {
                 val downloads = downloadUtil.downloads.value
-                val missingSongs =
-                  songs.filter { song -> !DownloadUtil.hasDownload(song.song.id, downloads) }
-                if (missingSongs.isNotEmpty()) {
-                  missingSongs.forEach { song ->
-                    val downloadRequest =
-                      DownloadRequest.Builder(song.song.id, song.song.id.toUri())
-                        .setCustomCacheKey(song.song.id)
-                        .setData(song.song.song.title.toByteArray())
-                        .build()
-                    DownloadService.sendAddDownload(
-                      context,
-                      ExoDownloadService::class.java,
-                      downloadRequest,
-                      false
-                    )
-                  }
+                val playlistSongs = songs.map { it.song }
+                val hasMissing = playlistSongs.any { !DownloadUtil.hasDownload(it.id, downloads) }
+                if (hasMissing) {
+                  neko.music.app.playback.DownloadHelper.enqueuePlaylistSongs(
+                    context = context,
+                    downloadUtil = downloadUtil,
+                    playlistName = playlist.playlist.name,
+                    songs = playlistSongs,
+                  )
                 } else if (downloadState == Download.STATE_COMPLETED) {
                   onShowRemoveDownloadDialog()
                 } else {
-                  songs.forEach { song ->
-                    DownloadService.sendRemoveDownload(
-                      context,
-                      ExoDownloadService::class.java,
-                      song.song.id,
-                      false
-                    )
-                  }
+                  neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+                    context = context,
+                    playlistName = playlist.playlist.name,
+                    songIds = songs.map { it.song.id },
+                  )
                 }
               },
               onExport = { onExport() },

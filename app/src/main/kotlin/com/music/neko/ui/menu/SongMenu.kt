@@ -757,11 +757,10 @@ fun SongMenu(
                       Icon(painter = painterResource(R.drawable.offline), contentDescription = null)
                     },
                     onClick = {
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        song.id,
-                        false,
+                      neko.music.app.playback.DownloadHelper.removeSongDownload(
+                        context = context,
+                        songId = song.id,
+                        songTitle = song.song.title,
                       )
                     }
                   )
@@ -774,11 +773,10 @@ fun SongMenu(
                       CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     },
                     onClick = {
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        song.id,
-                        false,
+                      neko.music.app.playback.DownloadHelper.removeSongDownload(
+                        context = context,
+                        songId = song.id,
+                        songTitle = song.song.title,
                       )
                     }
                   )

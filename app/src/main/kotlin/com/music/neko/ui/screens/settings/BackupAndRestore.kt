@@ -165,7 +165,7 @@ fun BackupAndRestore(
   val restoreLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       if (uri != null) {
-        coroutineScope.launch { viewModel.restore(context, uri) }
+        viewModel.launchRestore(context, uri)
       }
     }
   val importPlaylistFromCsv =

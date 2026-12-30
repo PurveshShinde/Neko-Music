@@ -213,11 +213,7 @@ fun StorageSettings(
       title = stringResource(R.string.clear_all_downloads),
       onDismiss = { clearDownloads = false },
       onConfirm = {
-        androidx.media3.exoplayer.offline.DownloadService.sendRemoveAllDownloads(
-          context,
-          neko.music.app.playback.ExoDownloadService::class.java,
-          false
-        )
+        neko.music.app.playback.DownloadHelper.removeAllDownloads(context)
         clearDownloads = false
       },
       onCancel = { clearDownloads = false },

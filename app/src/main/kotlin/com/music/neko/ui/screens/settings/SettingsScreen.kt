@@ -62,7 +62,7 @@ fun SettingsScreen(
   var searchQuery by rememberSaveable { mutableStateOf("") }
   val searchLower = searchQuery.lowercase()
 
-  val accountText = stringResource(R.string.account)
+  val accountText = "Account & Integration"
   val appearanceText = stringResource(R.string.appearance)
   val playerText = stringResource(R.string.player_and_audio)
   val listenTogetherText = stringResource(R.string.listen_together)
@@ -74,7 +74,7 @@ fun SettingsScreen(
   val systemUpdateText = stringResource(R.string.system_update)
   val aboutText = stringResource(R.string.about)
 
-  val accountDesc = stringResource(R.string.setting_desc_account)
+  val accountDesc = "Subsonic, Jellyfin, Spotify, Discord & Last.fm"
   val appearanceDesc = stringResource(R.string.setting_desc_appearance)
   val playerDesc = stringResource(R.string.setting_desc_player)
   val listenTogetherDesc = stringResource(R.string.setting_desc_listen_together)

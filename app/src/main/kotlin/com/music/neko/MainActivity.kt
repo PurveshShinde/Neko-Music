@@ -81,6 +81,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -231,7 +232,9 @@ import neko.music.app.ui.utils.resetHeightOffset
 import neko.music.app.utils.SyncUtils
 import neko.music.app.utils.dataStore
 import neko.music.app.utils.get
+import neko.music.app.utils.getCachedPreference
 import neko.music.app.utils.onlinePlaylistRoute
+import neko.music.app.utils.preloadPreferenceCache
 import neko.music.app.utils.rememberEnumPreference
 import neko.music.app.utils.rememberPreference
 import neko.music.app.utils.reportException
@@ -252,6 +255,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.dionsegijn.konfetti.compose.KonfettiView
 import nl.dionsegijn.konfetti.compose.OnParticleSystemUpdateListener
 import nl.dionsegijn.konfetti.core.Party
@@ -290,6 +294,8 @@ class MainActivity : ComponentActivity() {
   private var pendingIntent: Intent? = null
 
   private var playerConnection by mutableStateOf<PlayerConnection?>(null)
+  private var isServiceBound = false
+  private var serviceConnectionRetryJob: kotlinx.coroutines.Job? = null
 
   /** Voice requests seen so far; only the latest one may start playback. */
   private var voiceRequestCount = 0
@@ -298,31 +304,54 @@ class MainActivity : ComponentActivity() {
     object : ServiceConnection {
       override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
         if (service is MusicBinder) {
+          serviceConnectionRetryJob?.cancel()
+          serviceConnectionRetryJob = null
+          val isStarted =
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+          val existing = playerConnection
+          if (existing != null && !existing.isDisposed && existing.service === service.service) {
+            existing.setSponsorBlockPollingActive(isStarted)
+            listenTogetherManager.setPlayerConnection(existing)
+            return
+          }
           try {
-            playerConnection =
-              PlayerConnection(this@MainActivity, service, database, lifecycleScope)
+            existing?.dispose()
+            val created =
+              PlayerConnection(this@MainActivity, service, database, lifecycleScope).apply {
+                setSponsorBlockPollingActive(isStarted)
+              }
+            playerConnection = created
             Timber.tag("MainActivity").d("PlayerConnection created successfully")
 
-            listenTogetherManager.setPlayerConnection(playerConnection)
+            listenTogetherManager.setPlayerConnection(created)
           } catch (e: Exception) {
             Timber.tag("MainActivity").e(e, "Failed to create PlayerConnection")
 
-            lifecycleScope.launch {
-              delay(500)
-              try {
-                playerConnection =
-                  PlayerConnection(this@MainActivity, service, database, lifecycleScope)
-                listenTogetherManager.setPlayerConnection(playerConnection)
-              } catch (e2: Exception) {
-                Timber.tag("MainActivity").e(e2, "Failed to create PlayerConnection on retry")
+            serviceConnectionRetryJob =
+              lifecycleScope.launch {
+                delay(500)
+                if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                  return@launch
+                }
+                try {
+                  playerConnection?.dispose()
+                  val retried =
+                    PlayerConnection(this@MainActivity, service, database, lifecycleScope).apply {
+                      setSponsorBlockPollingActive(true)
+                    }
+                  playerConnection = retried
+                  listenTogetherManager.setPlayerConnection(retried)
+                } catch (e2: Exception) {
+                  Timber.tag("MainActivity").e(e2, "Failed to create PlayerConnection on retry")
+                }
               }
-            }
           }
         }
       }
 
       override fun onServiceDisconnected(name: ComponentName?) {
-
+        serviceConnectionRetryJob?.cancel()
+        serviceConnectionRetryJob = null
         listenTogetherManager.setPlayerConnection(null)
         playerConnection?.dispose()
         playerConnection = null
@@ -345,19 +374,44 @@ class MainActivity : ComponentActivity() {
       }
     }
 
-    bindService(Intent(this, MusicService::class.java), serviceConnection, BIND_AUTO_CREATE)
+    playerConnection?.setSponsorBlockPollingActive(true)
+    if (!isServiceBound) {
+      isServiceBound =
+        bindService(Intent(this, MusicService::class.java), serviceConnection, BIND_AUTO_CREATE)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    lifecycleScope.launch(Dispatchers.IO) { downloadUtil.reconcileExternalDownloads() }
   }
 
   override fun onStop() {
-    unbindService(serviceConnection)
+    serviceConnectionRetryJob?.cancel()
+    serviceConnectionRetryJob = null
+    // Preserve playerConnection & ListenTogether across onStop/onStart so expanded player,
+    // screen navigation state, and background sync stay intact; only pause UI-only polling.
+    playerConnection?.setSponsorBlockPollingActive(false)
+    if (isServiceBound) {
+      try {
+        unbindService(serviceConnection)
+      } catch (e: IllegalArgumentException) {
+        Timber.tag("MainActivity").w(e, "MusicService was not bound during onStop")
+      } finally {
+        isServiceBound = false
+      }
+    }
     super.onStop()
   }
 
   override fun onDestroy() {
     super.onDestroy()
+    serviceConnectionRetryJob?.cancel()
+    serviceConnectionRetryJob = null
     val wasPlaying = playerConnection?.isPlaying?.value == true
     listenTogetherManager.setPlayerConnection(null)
     playerConnection?.dispose()
+    playerConnection = null
     if (dataStore.get(StopMusicOnTaskClearKey, false) && wasPlaying && isFinishing) {
       stopService(Intent(this, MusicService::class.java))
       playerConnection = null
@@ -396,7 +450,24 @@ class MainActivity : ComponentActivity() {
   @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
   @OptIn(ExperimentalMaterial3Api::class)
   override fun onCreate(savedInstanceState: Bundle?) {
-    installSplashScreen()
+    val splashScreen = installSplashScreen()
+    var keepSplashOnScreen = true
+    var isFirstFrameRendered = false
+    var areStartupPrefsWarmed = neko.music.app.utils.preferenceMemoryCache.isNotEmpty()
+    splashScreen.setKeepOnScreenCondition {
+      keepSplashOnScreen && (!areStartupPrefsWarmed || !isFirstFrameRendered)
+    }
+    // Hard cap ensures the native splash can never hang on slow storage or cold DataStore init.
+    lifecycleScope.launch {
+      delay(180L)
+      keepSplashOnScreen = false
+    }
+    lifecycleScope.launch {
+      withTimeoutOrNull(120L) {
+        withContext(Dispatchers.IO) { preloadPreferenceCache(this@MainActivity) }
+      }
+      areStartupPrefsWarmed = true
+    }
     super.onCreate(savedInstanceState)
 
     try {
@@ -514,6 +585,11 @@ class MainActivity : ComponentActivity() {
     }
 
     setContent {
+      LaunchedEffect(Unit) {
+        withFrameNanos { }
+        isFirstFrameRendered = true
+        keepSplashOnScreen = false
+      }
       nekoMusicApp(
         playerConnection = playerConnection,
         database = database,
@@ -534,9 +610,11 @@ class MainActivity : ComponentActivity() {
   ) {
     val enableDynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = true)
     val enableHighRefreshRate by rememberPreference(EnableHighRefreshRateKey, defaultValue = true)
+    /* Snowfall effect temporarily disabled (keep implementation intact to re-enable later).
     val defaultSnowfallActive = remember { SeasonalSchedule.isWinterSnowfallDefaultActive() }
     val seasonalSnowfallEnabled by
       rememberPreference(SeasonalSnowfallEnabledKey, defaultValue = defaultSnowfallActive)
+    */
     /* Cat companion deferred to a future seasonal release.
     val seasonalCatVariantRaw by
       rememberPreference(
@@ -544,12 +622,14 @@ class MainActivity : ComponentActivity() {
         defaultValue = CatCompanionVariant.NONE.storageValue,
       )
     */
+    /* Snowfall effect temporarily disabled.
     val snowfallController = remember {
       SnowfallController(initialConfig = SnowfallConfig(enabled = defaultSnowfallActive))
     }
     LaunchedEffect(seasonalSnowfallEnabled) {
       snowfallController.setEnabled(seasonalSnowfallEnabled)
     }
+    */
     /* Cat companion deferred to a future seasonal release.
     LaunchedEffect(seasonalCatVariantRaw) {
       snowfallController.setCatVariant(CatCompanionVariant.fromStorage(seasonalCatVariantRaw))
@@ -825,7 +905,7 @@ class MainActivity : ComponentActivity() {
 
     LaunchedEffect(useDarkTheme) {
       setSystemBarAppearance(useDarkTheme)
-      snowfallController.setDarkTheme(useDarkTheme)
+      /* snowfallController.setDarkTheme(useDarkTheme) */
     }
 
     val pureBlackEnabled by rememberPreference(PureBlackKey, defaultValue = false)
@@ -986,7 +1066,6 @@ class MainActivity : ComponentActivity() {
           com.music.innertube.YouTube.dislikedSongs = dislikedSongs
         }
         val homeViewModel: HomeViewModel = hiltViewModel()
-        val accountImageUrl by homeViewModel.accountImageUrl.collectAsState()
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val onRailSearchLongClick: () -> Unit =
           remember(navController) {
@@ -1008,9 +1087,6 @@ class MainActivity : ComponentActivity() {
         val (useNewMiniPlayerDesign) =
           rememberPreference(UseNewMiniPlayerDesignKey, defaultValue = true)
         val (musicFlowEnabled) = rememberPreference(MusicFlowEnabledKey, defaultValue = true)
-        val defaultOpenTab = remember {
-          dataStore[DefaultOpenTabKey].toEnum(defaultValue = NavigationTab.HOME)
-        }
         val tabOpenedFromShortcut = remember {
           when (intent?.action) {
             ACTION_SEARCH -> NavigationTab.LIBRARY
@@ -1018,6 +1094,18 @@ class MainActivity : ComponentActivity() {
             else -> null
           }
         }
+        val defaultOpenTab = remember {
+          (getCachedPreference(DefaultOpenTabKey) ?: dataStore[DefaultOpenTabKey])
+            .toEnum(defaultValue = NavigationTab.HOME)
+        }
+        val startScreen =
+          remember(tabOpenedFromShortcut, defaultOpenTab) {
+            when (tabOpenedFromShortcut ?: defaultOpenTab) {
+              NavigationTab.HOME -> Screens.Home
+              NavigationTab.LIBRARY -> Screens.Library
+              else -> Screens.Home
+            }
+          }
 
         val topLevelScreens = remember {
           listOf(
@@ -1047,6 +1135,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val currentRoute by remember { derivedStateOf { navBackStackEntry?.destination?.route } }
+        val effectiveRoute = currentRoute ?: startScreen.route
 
         val inSearchScreen by remember {
           derivedStateOf { currentRoute?.startsWith("search/") == true }
@@ -1241,18 +1330,15 @@ class MainActivity : ComponentActivity() {
           }
         }
 
-        var shouldShowTopBar by rememberSaveable { mutableStateOf(false) }
-
-        LaunchedEffect(navBackStackEntry, listenTogetherInTopBar) {
-          val currentRoute = navBackStackEntry?.destination?.route
-          val isListenTogetherScreen =
-            currentRoute == Screens.ListenTogether.route ||
-              currentRoute == "listen_together_from_topbar"
-          shouldShowTopBar =
-            currentRoute in topLevelScreens &&
-              currentRoute != "settings" &&
+        val isListenTogetherScreen =
+          effectiveRoute == Screens.ListenTogether.route ||
+            effectiveRoute == "listen_together_from_topbar"
+        val shouldShowTopBar =
+          remember(effectiveRoute, listenTogetherInTopBar, topLevelScreens) {
+            effectiveRoute in topLevelScreens &&
+              effectiveRoute != "settings" &&
               !(isListenTogetherScreen && listenTogetherInTopBar)
-        }
+          }
 
         val coroutineScope = rememberCoroutineScope()
         var sharedSong: SongItem? by remember { mutableStateOf(null) }
@@ -1301,7 +1387,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val currentTitle =
-          when (navBackStackEntry?.destination?.route) {
+          when (effectiveRoute) {
             Screens.Home.route -> "Neko Music"
             Screens.Search.route -> stringResource(R.string.search)
             Screens.Podcasts.route -> stringResource(R.string.filter_podcasts)
@@ -1424,10 +1510,11 @@ class MainActivity : ComponentActivity() {
           LocalSyncUtils provides syncUtils,
           LocalListenTogetherManager provides listenTogetherManager,
           LocalExpandPlayer provides expandPlayer,
-          LocalSnowfallController provides snowfallController,
+          /* LocalSnowfallController provides snowfallController, */
           LocalNewYearController provides newYearController,
           LocalNewYearDebugPersist provides persistNewYearDebugTarget,
         ) {
+          /* Snowfall capsule tracking temporarily disabled.
           val isInSettingsOrModal =
             showSettingDialoge ||
               currentRoute == "settings" ||
@@ -1452,6 +1539,7 @@ class MainActivity : ComponentActivity() {
           LaunchedEffect(areCapsulesVisible) {
             snowfallController.setCapsulesVisible(areCapsulesVisible)
           }
+          */
           Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -1547,20 +1635,12 @@ class MainActivity : ComponentActivity() {
                                   shape = CircleShape,
                                 )
                           )
-                          if (accountImageUrl != null) {
-                            AsyncImage(
-                              model = accountImageUrl,
-                              contentDescription = stringResource(R.string.account),
-                              modifier = Modifier.size(24.dp).clip(CircleShape),
-                            )
-                          } else {
-                            Icon(
-                              painter = painterResource(R.drawable.settings),
-                              contentDescription = stringResource(R.string.account),
-                              modifier = Modifier.size(18.dp),
-                              tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                          }
+                          Icon(
+                            painter = painterResource(R.drawable.settings),
+                            contentDescription = stringResource(R.string.settings),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                          )
                         }
                       }
                     },
@@ -1860,12 +1940,7 @@ class MainActivity : ComponentActivity() {
               Box(Modifier.weight(1f)) {
                 NavHost(
                   navController = navController,
-                  startDestination =
-                    when (tabOpenedFromShortcut ?: defaultOpenTab) {
-                      NavigationTab.HOME -> Screens.Home
-                      NavigationTab.LIBRARY -> Screens.Library
-                      else -> Screens.Home
-                    }.route,
+                  startDestination = startScreen.route,
                   enterTransition = {
                     val currentRouteIndex = navigationItems.indexOfFirst {
                       it.route == targetState.destination.route
@@ -2076,12 +2151,23 @@ class MainActivity : ComponentActivity() {
             )
           }
           }
-            if (!newYearUiState.showCelebrationOverlay) {
+            /* Snowfall overlay temporarily disabled (commented out to restore later).
+            var uiReadyForSeasonal by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+              withFrameNanos { }
+              uiReadyForSeasonal = true
+            }
+            AnimatedVisibility(
+              visible = uiReadyForSeasonal && !newYearUiState.showCelebrationOverlay,
+              enter = fadeIn(tween(durationMillis = 300)),
+              exit = fadeOut(tween(durationMillis = 150)),
+            ) {
               SnowfallOverlay(
                 controller = snowfallController,
                 modifier = Modifier.fillMaxSize(),
               )
             }
+            */
             NewYearCelebrationOverlay(
               controller = newYearController,
               modifier = Modifier.fillMaxSize(),

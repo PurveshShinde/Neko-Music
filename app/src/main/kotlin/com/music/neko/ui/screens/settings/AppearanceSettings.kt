@@ -334,9 +334,11 @@ fun AppearanceSettings(
     rememberPreference(ShowCachedPlaylistKey, defaultValue = true)
   val (showCommentButton, onShowCommentButtonChange) =
     rememberPreference(ShowCommentButtonKey, defaultValue = false)
+  /* Snowfall effect temporarily disabled (keep implementation intact to re-enable later).
   val defaultSnowfallActive = remember { SeasonalSchedule.isWinterSnowfallDefaultActive() }
   val (seasonalSnowfallEnabled, onSeasonalSnowfallEnabledChange) =
     rememberPreference(SeasonalSnowfallEnabledKey, defaultValue = defaultSnowfallActive)
+  */
   /* Cat companion deferred to a future seasonal release.
   val (seasonalCatVariantRaw, onSeasonalCatVariantChange) =
     rememberPreference(
@@ -1191,6 +1193,7 @@ fun AppearanceSettings(
               onClick = { navController.navigate("settings/appearance/liquidglass") },
             )
           )
+          /* Snowfall toggle temporarily disabled (commented out to restore later).
           add(
             Material3SettingsItem(
               icon = painterResource(R.drawable.ac_unit),
@@ -1215,6 +1218,7 @@ fun AppearanceSettings(
               onClick = { onSeasonalSnowfallEnabledChange(!seasonalSnowfallEnabled) },
             )
           )
+          */
           /* Cat companion deferred to a future seasonal release.
           add(
             Material3SettingsItem(

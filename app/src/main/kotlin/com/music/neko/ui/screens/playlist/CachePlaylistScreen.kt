@@ -451,6 +451,7 @@ private fun CachePlaylistHeader(
     modifier: Modifier = Modifier
 ) {
   val playerConnection = LocalPlayerConnection.current ?: return
+  val downloadUtil = neko.music.app.LocalDownloadUtil.current
   val cacheLength = remember(songs) { songs.fastSumBy { it.song.duration ?: 0 } }
 
   Column(
@@ -590,19 +591,12 @@ private fun CachePlaylistHeader(
               downloadState = Download.STATE_STOPPED,
               onQueue = { playerConnection.addToQueue(songs.map { it.toMediaItem() }) },
               onDownload = {
-                songs.forEach { song ->
-                  val downloadRequest =
-                    DownloadRequest.Builder(song.id, song.id.toUri())
-                      .setCustomCacheKey(song.id)
-                      .setData(song.title.toByteArray())
-                      .build()
-                  DownloadService.sendAddDownload(
-                    context,
-                    ExoDownloadService::class.java,
-                    downloadRequest,
-                    false,
-                  )
-                }
+                neko.music.app.playback.DownloadHelper.enqueuePlaylistSongs(
+                  context = context,
+                  downloadUtil = downloadUtil,
+                  playlistName = context.getString(R.string.cached_playlist),
+                  songs = songs,
+                )
               },
               onDismiss = { menuState.dismiss() }
             )

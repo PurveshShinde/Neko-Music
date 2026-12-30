@@ -79,6 +79,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -96,9 +97,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.valentinilk.shimmer.shimmer
 import com.music.neko.utils.hapticScrollEdge
 import com.music.innertube.YouTube
 import com.music.innertube.models.AlbumItem
@@ -588,6 +591,12 @@ fun DailyDiscoverCard(
   }
 }
 
+internal fun computeHeroCarouselOverlayAlpha(size: Float, minSize: Float, maxSize: Float): Float {
+  val span = (maxSize - minSize).coerceAtLeast(1f)
+  val fraction = ((size - minSize) / span).coerceIn(0f, 1f)
+  return ((fraction - 0.55f) / 0.45f).coerceIn(0f, 1f)
+}
+
 @OptIn(
   ExperimentalFoundationApi::class,
   ExperimentalMaterial3Api::class,
@@ -603,14 +612,22 @@ fun HomeScreen(
   val menuState = LocalMenuState.current
   val bottomSheetPageState = LocalBottomSheetPageState.current
   val database = LocalDatabase.current
-  val playerConnection = LocalPlayerConnection.current ?: return
+  val playerConnection = LocalPlayerConnection.current
   val haptic = LocalHapticFeedback.current
 
-  val isPlaying by playerConnection.isEffectivelyPlaying.collectAsState()
-  val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+  val isPlaying by
+    playerConnection?.isEffectivelyPlaying?.collectAsState() ?: remember { mutableStateOf(false) }
+  val mediaMetadata by
+    playerConnection?.mediaMetadata?.collectAsState() ?: remember { mutableStateOf(null) }
 
   val quickPicks by viewModel.quickPicks.collectAsState()
-  val heroSongs by viewModel.heroSongs.collectAsState()
+  val isInitialLocalReady by viewModel.isInitialLocalReady.collectAsState()
+  val initialLocalHeroSongs by viewModel.initialLocalHeroSongs.collectAsState()
+  val reactiveHeroSongs by viewModel.heroSongs.collectAsState()
+  val heroSongs =
+    remember(reactiveHeroSongs, initialLocalHeroSongs) {
+      reactiveHeroSongs.ifEmpty { initialLocalHeroSongs }
+    }
   val aiRecommendedPlaylist by viewModel.aiRecommendedPlaylist.collectAsState()
   val forgottenFavorites by viewModel.forgottenFavorites.collectAsState()
   val keepListening by viewModel.keepListening.collectAsState()
@@ -641,9 +658,6 @@ fun HomeScreen(
   val quickPicksLazyGridState = rememberLazyGridState()
   val forgottenFavoritesLazyGridState = rememberLazyGridState()
 
-  val accountName by viewModel.accountName.collectAsState()
-  val accountImageUrl by viewModel.accountImageUrl.collectAsState()
-  val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
   val (randomizeHomeOrder) = rememberPreference(RandomizeHomeOrderKey, true)
   val (showSpeedDial) = rememberPreference(ShowSpeedDialKey, true)
   val newYearController = LocalNewYearController.current
@@ -651,8 +665,7 @@ fun HomeScreen(
     newYearController?.state?.collectAsState() ?: remember { mutableStateOf(null) }
   val onPersistNewYearDebugTarget = LocalNewYearDebugPersist.current
 
-  val isLoggedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
-  val url = if (isLoggedIn) accountImageUrl else null
+  val url: String? = null
 
   val scope = rememberCoroutineScope()
 
@@ -714,9 +727,9 @@ fun HomeScreen(
               .combinedClickable(
                 onClick = {
                   if (it.id == mediaMetadata?.id) {
-                    playerConnection.togglePlayPause()
+                    playerConnection?.togglePlayPause()
                   } else {
-                    playerConnection.playQueue(
+                    playerConnection?.playQueue(
                       YouTubeQueue.radio(it.toMediaMetadata()),
                     )
                   }
@@ -805,7 +818,7 @@ fun HomeScreen(
           onClick = {
             when (item) {
               is SongItem ->
-                playerConnection.playQueue(
+                playerConnection?.playQueue(
                   YouTubeQueue(
                     item.endpoint ?: WatchEndpoint(videoId = item.id),
                     item.toMediaMetadata()
@@ -876,8 +889,12 @@ fun HomeScreen(
       explorePage?.moodAndGenres,
       aiRecommendedPlaylist,
       isPodcastPage,
-      selectedChip
+      selectedChip,
+      isInitialLocalReady,
     ) {
+      if (!isInitialLocalReady) {
+        return@remember emptyList()
+      }
       val list = mutableListOf<HomeSection>()
 
       if (isPodcastPage) {
@@ -1045,15 +1062,36 @@ fun HomeScreen(
         contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
       ) {
         item(key = "home_chips", contentType = { "chips_row" }) {
-          ChipsRow(
-            chips =
-              homePage
-                ?.chips
-                ?.filter { !it.title.equals("Uploaded", ignoreCase = true) }
-                ?.map { it to it.title } ?: emptyList(),
-            currentValue = selectedChip,
-            onValueUpdate = { viewModel.toggleChip(it) }
-          )
+          val chips =
+            homePage
+              ?.chips
+              ?.filter { !it.title.equals("Uploaded", ignoreCase = true) }
+              ?.map { it to it.title }
+              .orEmpty()
+          if (chips.isEmpty() && (!isInitialLocalReady || isLoading)) {
+            ShimmerHost {
+              Row(
+                modifier =
+                  Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                repeat(5) {
+                  TextPlaceholder(
+                    height = 30.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.width(72.dp)
+                  )
+                }
+              }
+            }
+          } else {
+            ChipsRow(
+              chips = chips,
+              currentValue = selectedChip,
+              onValueUpdate = { viewModel.toggleChip(it) }
+            )
+          }
         }
 
         if (
@@ -1081,22 +1119,42 @@ fun HomeScreen(
           )
         }
 
-        if (isLoading && homePage?.chips.isNullOrEmpty()) {
-          item(key = "chips_shimmer") {
+        if (
+          !isPodcastPage &&
+            selectedChip == null &&
+            heroSongs.isEmpty() &&
+            (!isInitialLocalReady || isLoading)
+        ) {
+          item(key = "hero_carousel_placeholder", contentType = { "hero_placeholder" }) {
             ShimmerHost {
               Row(
                 modifier =
-                  Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  Modifier.fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .height(360.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                repeat(5) {
-                  TextPlaceholder(
-                    height = 30.dp,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.width(72.dp)
-                  )
-                }
+                Spacer(
+                  modifier =
+                    Modifier.width(36.dp)
+                      .height(360.dp)
+                      .clip(MaterialTheme.shapes.extraLarge)
+                      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                )
+                Spacer(
+                  modifier =
+                    Modifier.weight(1f)
+                      .height(360.dp)
+                      .clip(MaterialTheme.shapes.extraLarge)
+                      .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                )
+                Spacer(
+                  modifier =
+                    Modifier.width(36.dp)
+                      .height(360.dp)
+                      .clip(MaterialTheme.shapes.extraLarge)
+                      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                )
               }
             }
           }
@@ -1165,7 +1223,7 @@ fun HomeScreen(
                                               if (randomItem != null) {
                                                 when (randomItem) {
                                                   is SongItem ->
-                                                    playerConnection.playQueue(
+                                                    playerConnection?.playQueue(
                                                       YouTubeQueue(
                                                         randomItem.endpoint
                                                           ?: WatchEndpoint(videoId = randomItem.id),
@@ -1211,7 +1269,7 @@ fun HomeScreen(
                                             onClick = {
                                               when (item) {
                                                 is SongItem ->
-                                                  playerConnection.playQueue(
+                                                  playerConnection?.playQueue(
                                                     YouTubeQueue(
                                                       item.endpoint
                                                         ?: WatchEndpoint(videoId = item.id),
@@ -1329,9 +1387,8 @@ fun HomeScreen(
               heroSongs
                 .takeIf { it.isNotEmpty() }
                 ?.let { songs ->
-                  item(key = "hero_carousel") {
-                    val configuration = LocalConfiguration.current
-                    val heroWidth = configuration.screenWidthDp.dp - 32.dp
+                  item(key = "hero_carousel", contentType = { "hero_carousel" }) {
+                    val heroWidth = (maxWidth - 104.dp).coerceIn(250.dp, 380.dp)
 
                     val currentSongs by rememberUpdatedState(songs)
                     val carouselState = rememberCarouselState { currentSongs.size }
@@ -1361,19 +1418,25 @@ fun HomeScreen(
                       state = carouselState,
                       maxItemWidth = heroWidth,
                       itemSpacing = 8.dp,
-                      contentPadding = PaddingValues(horizontal = 16.dp),
-                      modifier = Modifier.fillMaxWidth().height(360.dp).animateItem()
+                      contentPadding = PaddingValues(horizontal = 12.dp),
+                      modifier = Modifier.fillMaxWidth().height(360.dp)
                     ) { index ->
                       val originalSong = songs.getOrNull(index) ?: return@HorizontalCenteredHeroCarousel
                       val localSong by
                         database.song(originalSong.id).collectAsState(initial = null)
                       val song = localSong?.toMediaMetadata() ?: originalSong.toMediaMetadata()
                       val isActive = song.id == mediaMetadata?.id
+                      val artworkUrl = localSong?.thumbnailUrl ?: song.thumbnailUrl
+                      var imageState by remember(artworkUrl) {
+                        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+                      }
+                      val itemInfo = carouselItemDrawInfo
 
                       Box(
                         modifier =
                           Modifier.fillMaxSize()
                             .maskClip(MaterialTheme.shapes.extraLarge)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .maskBorder(
                               BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                               MaterialTheme.shapes.extraLarge
@@ -1387,13 +1450,13 @@ fun HomeScreen(
                             .combinedClickable(
                               onClick = {
                                 if (isActive) {
-                                  playerConnection.togglePlayPause()
+                                  playerConnection?.togglePlayPause()
                                 } else if (localSong?.song?.isLocal == true) {
-                                  playerConnection.playQueue(
+                                  playerConnection?.playQueue(
                                     ListQueue(title = song.title, items = listOf(song.toMediaItem()))
                                   )
                                 } else {
-                                  playerConnection.playQueue(
+                                  playerConnection?.playQueue(
                                     YouTubeQueue.radio(song)
                                   )
                                 }
@@ -1416,27 +1479,65 @@ fun HomeScreen(
                               }
                             )
                       ) {
+                        if (
+                          imageState is AsyncImagePainter.State.Empty ||
+                            imageState is AsyncImagePainter.State.Loading
+                        ) {
+                          Box(
+                            modifier =
+                              Modifier.fillMaxSize()
+                                .shimmer()
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                          )
+                        }
+
                         AsyncImage(
                           model =
                             ImageRequest.Builder(LocalContext.current)
-                              .data(localSong?.thumbnailUrl ?: song.thumbnailUrl)
+                              .data(artworkUrl)
+                              .size(720)
                               .crossfade(true)
                               .build(),
+                          onState = { imageState = it },
                           contentDescription = null,
                           contentScale = ContentScale.Crop,
                           modifier = Modifier.fillMaxSize()
                         )
 
+                        if (artworkUrl.isNullOrBlank() || imageState is AsyncImagePainter.State.Error) {
+                          Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                          ) {
+                            Icon(
+                              painter = painterResource(R.drawable.music_note),
+                              contentDescription = null,
+                              tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                              modifier = Modifier.size(48.dp)
+                            )
+                          }
+                        }
+
+                        val overlayAlphaBlock: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {
+                          alpha =
+                            computeHeroCarouselOverlayAlpha(
+                              size = itemInfo.size,
+                              minSize = itemInfo.minSize,
+                              maxSize = itemInfo.maxSize,
+                            )
+                        }
+
                         Box(
                           modifier =
                             Modifier.fillMaxSize()
+                              .graphicsLayer(overlayAlphaBlock)
                               .background(
                                 Brush.verticalGradient(
                                   colors =
                                     listOf(
                                       Color.Transparent,
                                       Color.Transparent,
-                                      Color.Black.copy(alpha = 0.7f)
+                                      Color.Black.copy(alpha = 0.72f)
                                     )
                                 )
                               )
@@ -1448,6 +1549,7 @@ fun HomeScreen(
                               Modifier.align(Alignment.TopEnd)
                                 .padding(12.dp)
                                 .size(32.dp)
+                                .graphicsLayer(overlayAlphaBlock)
                                 .background(MaterialTheme.colorScheme.onSurface, CircleShape),
                             contentAlignment = Alignment.Center
                           ) {
@@ -1460,12 +1562,17 @@ fun HomeScreen(
                           }
                         }
 
-                        Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                        Column(
+                          modifier =
+                            Modifier.align(Alignment.BottomStart)
+                              .padding(16.dp)
+                              .graphicsLayer(overlayAlphaBlock)
+                        ) {
                           Text(
                             text = song.title,
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                           )
                           Text(
@@ -1504,7 +1611,7 @@ fun HomeScreen(
                           item = item,
                           onClick = { navController.navigateToPlaylistItem(item.playlist) },
                           onSongClick = { song ->
-                            playerConnection.playQueue(
+                            playerConnection?.playQueue(
                               YouTubeQueue(
                                 song.endpoint ?: WatchEndpoint(videoId = song.id),
                                 song.toMediaMetadata()
@@ -1532,7 +1639,7 @@ fun HomeScreen(
                           }
 
                         if (queueItems.isNotEmpty()) {
-                          playerConnection.playQueue(
+                          playerConnection?.playQueue(
                             ListQueue(title = title, items = queueItems.map { it.toMediaItem() })
                           )
                         }
@@ -1558,7 +1665,7 @@ fun HomeScreen(
                             val song = item.recommendation as? SongItem
                             val mediaMetadata = song?.toMediaMetadata()
                             if (mediaMetadata != null) {
-                              playerConnection.playQueue(
+                              playerConnection?.playQueue(
                                 YouTubeQueue(
                                   song.endpoint ?: WatchEndpoint(videoId = song.id),
                                   mediaMetadata
@@ -1613,62 +1720,7 @@ fun HomeScreen(
                 }
             }
             HomeSection.AccountPlaylists -> {
-              accountPlaylists
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { accountPlaylists ->
-                  item(key = "account_playlists_title") {
-                    NavigationTitle(
-                      label = stringResource(R.string.your_youtube_playlists),
-                      title = accountName,
-                      thumbnail = {
-                        if (url != null) {
-                          AsyncImage(
-                            model =
-                              ImageRequest.Builder(LocalContext.current)
-                                .data(url)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .diskCacheKey(url)
-                                .crossfade(false)
-                                .build(),
-                            placeholder = painterResource(id = R.drawable.person),
-                            error = painterResource(id = R.drawable.person),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier =
-                              Modifier.size(ListThumbnailSize)
-                                .clip(RoundedCornerShape(ThumbnailCornerRadius))
-                          )
-                        } else {
-                          Icon(
-                            painter = painterResource(id = R.drawable.person),
-                            contentDescription = null,
-                            modifier = Modifier.size(ListThumbnailSize)
-                          )
-                        }
-                      },
-                      onClick = { navController.navigate("account") },
-                      modifier = Modifier.animateItem()
-                    )
-                  }
-
-                  item(key = "account_playlists_list") {
-                    LazyRow(
-                      contentPadding =
-                        WindowInsets.systemBars
-                          .only(WindowInsetsSides.Horizontal)
-                          .asPaddingValues(),
-                      modifier = Modifier.animateItem()
-                    ) {
-                      items(
-                        items = accountPlaylists.distinctBy { it.id },
-                        key = { it.id },
-                        contentType = { it::class },
-                      ) { item ->
-                        ytGridItem(item)
-                      }
-                    }
-                  }
-                }
+              // Google account / YTM account playlists removed.
             }
             HomeSection.ForgottenFavorites -> {
               forgottenFavorites
@@ -1680,7 +1732,7 @@ fun HomeScreen(
                       title = forgottenFavoritesTitle,
                       modifier = Modifier.animateItem(),
                       onPlayAllClick = {
-                        playerConnection.playQueue(
+                        playerConnection?.playQueue(
                           ListQueue(
                             title = forgottenFavoritesTitle,
                             items = forgottenFavorites.distinctBy { it.id }.map { it.toMediaItem() }
@@ -1742,9 +1794,9 @@ fun HomeScreen(
                               .combinedClickable(
                                 onClick = {
                                   if (song!!.id == mediaMetadata?.id) {
-                                    playerConnection.togglePlayPause()
+                                    playerConnection?.togglePlayPause()
                                   } else {
-                                    playerConnection.playQueue(
+                                    playerConnection?.playQueue(
                                       YouTubeQueue.radio(song!!.toMediaMetadata())
                                     )
                                   }
@@ -1858,7 +1910,7 @@ fun HomeScreen(
                     onPlayAllClick =
                       if (hasPlayableSongs) {
                         {
-                          playerConnection.playQueue(
+                          playerConnection?.playQueue(
                             ListQueue(
                               title = sectionData.title,
                               items = sectionSongs.map { it.toMediaMetadata().toMediaItem() }
@@ -1917,9 +1969,9 @@ fun HomeScreen(
                               .combinedClickable(
                                 onClick = {
                                   if (song.id == mediaMetadata?.id) {
-                                    playerConnection.togglePlayPause()
+                                    playerConnection?.togglePlayPause()
                                   } else {
-                                    playerConnection.playQueue(
+                                    playerConnection?.playQueue(
                                       YouTubeQueue.radio(song.toMediaMetadata())
                                     )
                                   }
@@ -1995,7 +2047,7 @@ fun HomeScreen(
                     title = "Your Music, Your Mood",
                     modifier = Modifier.animateItem(),
                     onPlayAllClick = {
-                      playerConnection.playQueue(
+                      playerConnection?.playQueue(
                         ListQueue(
                           title = "Your Music, Your Mood",
                           items = yourMusicYourMood.distinctBy { it.id }.map { it.toMediaItem() }
@@ -2146,35 +2198,19 @@ fun HomeScreen(
         }
 
         if (
-          isLoading || homePage?.continuation != null && homePage?.sections?.isNotEmpty() == true
+          !isInitialLocalReady ||
+            isLoading ||
+            (homePage?.continuation != null && homePage?.sections?.isNotEmpty() == true)
         ) {
           item(key = "loading_shimmer") {
-            ShimmerHost(modifier = Modifier.animateItem()) {
-              // 1. Quick Picks Skeleton
-              Row(
-                modifier =
-                  Modifier.horizontalScroll(rememberScrollState())
-                    .padding(
-                      WindowInsets.systemBars.only(WindowInsetsSides.Horizontal).asPaddingValues()
-                    )
-              ) {
-                repeat(3) {
-                  Spacer(
-                    modifier =
-                      Modifier.padding(horizontal = 8.dp, vertical = 12.dp)
-                        .width(300.dp)
-                        .height(360.dp)
-                        .clip(MaterialTheme.shapes.extraLarge)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                  )
-                }
+            ShimmerHost {
+              // Avoid duplicating the Hero Carousel skeleton when it is already reserved at the top.
+              if (heroSongs.isNotEmpty() || selectedChip != null) {
+                TextPlaceholder(
+                  height = 36.dp,
+                  modifier = Modifier.padding(12.dp).width(200.dp),
+                )
               }
-
-              // 2. Speed Dial Skeleton
-              TextPlaceholder(
-                height = 36.dp,
-                modifier = Modifier.padding(12.dp).width(200.dp),
-              )
               Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 repeat(2) {
                   Row(modifier = Modifier.fillMaxWidth()) {
@@ -2185,7 +2221,7 @@ fun HomeScreen(
                 }
               }
 
-              // 3. Generic Row Skeleton
+              // Generic Row Skeleton
               TextPlaceholder(
                 height = 36.dp,
                 modifier = Modifier.padding(12.dp).width(250.dp),

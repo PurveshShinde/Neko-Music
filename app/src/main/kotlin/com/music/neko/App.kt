@@ -116,6 +116,9 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
     }
 
     AppContextHolder.initialize(this)
+    applicationScope.launch(Dispatchers.IO) {
+      neko.music.app.utils.preloadPreferenceCache(this@App)
+    }
     NewEpisodesWorker.schedule(this)
     applicationScope.launch(Dispatchers.IO) { AutoBackupScheduler.syncFromPreferences(this@App) }
     neko.music.app.utils.cipher.CipherDeobfuscator.initialize(this)
@@ -126,16 +129,22 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
     }
 
     applicationScope.launch(Dispatchers.IO) {
-      cachedCoilCacheSize =
-        dataStore.data
-          .map {
-            (try {
-              it[MaxImageCacheSizeKey]
-            } catch (e: Exception) {
-              null
-            }) ?: 512
-          }
-          .first()
+      try {
+        cachedCoilCacheSize =
+          dataStore.data
+            .map {
+              (try {
+                it[MaxImageCacheSizeKey]
+              } catch (e: Exception) {
+                null
+              }) ?: 512
+            }
+            .first()
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Timber.e(e, "Failed reading MaxImageCacheSizeKey during startup")
+      }
     }
 
     applicationScope.launch(Dispatchers.IO) {
@@ -149,10 +158,15 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
     }
 
     applicationScope.launch {
-      initializeSettings()
-
-      neko.music.app.utils.InnerTubeXResolver.init(this@App)
-      observeSettingsChanges()
+      try {
+        initializeSettings()
+        neko.music.app.utils.InnerTubeXResolver.init(this@App)
+        observeSettingsChanges()
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Timber.e(e, "Failed during App async initialization")
+      }
     }
   }
 
@@ -211,7 +225,28 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
       }
     }
 
-    YouTube.useLoginForBrowse = settings[UseLoginForBrowse] ?: true
+    // Google account & YouTube Music account sync are disabled: clear any legacy credentials.
+    val hasLegacyGoogleAuth =
+      !settings[InnerTubeCookieKey].isNullOrEmpty() ||
+        !settings[DataSyncIdKey].isNullOrEmpty() ||
+        !settings[AccountNameKey].isNullOrEmpty() ||
+        !settings[AccountEmailKey].isNullOrEmpty() ||
+        !settings[AccountChannelHandleKey].isNullOrEmpty() ||
+        (!settings[SavedAccountsKey].isNullOrEmpty() && settings[SavedAccountsKey] != "[]")
+    if (hasLegacyGoogleAuth) {
+      dataStore.edit { prefs ->
+        prefs.remove(InnerTubeCookieKey)
+        prefs.remove(DataSyncIdKey)
+        prefs.remove(AccountNameKey)
+        prefs.remove(AccountEmailKey)
+        prefs.remove(AccountChannelHandleKey)
+        prefs.remove(SavedAccountsKey)
+      }
+      YouTube.cookie = null
+      YouTube.dataSyncId = null
+      neko.music.app.utils.InnerTubeXResolver.onSessionChanged()
+    }
+    YouTube.useLoginForBrowse = false
     YouTube.ipVersion =
       settings[IpVersionKey]?.toEnum(defaultValue = IpVersion.AUTO) ?: IpVersion.AUTO
 
@@ -236,8 +271,20 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
     nm.createNotificationChannel(channel)
   }
 
-  private fun observeSettingsChanges() {
+  private fun launchObserveSettings(label: String, block: suspend () -> Unit) {
     applicationScope.launch(Dispatchers.IO) {
+      try {
+        block()
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Timber.e(e, "Failed observing setting=$label")
+      }
+    }
+  }
+
+  private fun observeSettingsChanges() {
+    launchObserveSettings("VisitorData") {
       dataStore.data
         .map {
           (try {
@@ -261,47 +308,11 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
       secret = BuildConfig.LASTFM_SECRET.takeIf { it.isNotEmpty() } ?: "",
     )
 
-    applicationScope.launch(Dispatchers.IO) {
-      dataStore.data
-        .map {
-          (try {
-            it[DataSyncIdKey]
-          } catch (e: Exception) {
-            null
-          })
-        }
-        .distinctUntilChanged()
-        .collect { dataSyncId ->
-          YouTube.dataSyncId =
-            dataSyncId?.let {
-              it.takeIf { !it.contains("||") }
-                ?: it.takeIf { it.endsWith("||") }?.substringBefore("||")
-                ?: it.substringAfter("||")
-            }
-        }
-    }
+    // Ensure Google account session tokens stay disabled across settings updates.
+    YouTube.dataSyncId = null
+    YouTube.cookie = null
 
-    applicationScope.launch(Dispatchers.IO) {
-      dataStore.data
-        .map {
-          (try {
-            it[InnerTubeCookieKey]
-          } catch (e: Exception) {
-            null
-          })
-        }
-        .distinctUntilChanged()
-        .collect { cookie ->
-          try {
-            YouTube.cookie = cookie
-          } catch (e: Exception) {
-            Timber.e(e, "Could not parse cookie. Clearing existing cookie.")
-            forgetAccount(this@App)
-          }
-        }
-    }
-
-    applicationScope.launch(Dispatchers.IO) {
+    launchObserveSettings("Locale") {
       dataStore.data
         .map {
           Triple(
@@ -345,7 +356,7 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
         }
     }
 
-    applicationScope.launch(Dispatchers.IO) {
+    launchObserveSettings("IpVersion") {
       dataStore.data
         .map {
           (try {
@@ -367,15 +378,22 @@ class App : Application(), SingletonImageLoader.Factory, Configuration.Provider 
     val cacheSize =
       cachedCoilCacheSize
         ?: runBlocking {
-          dataStore.data
-            .map {
-              (try {
-                it[MaxImageCacheSizeKey]
-              } catch (e: Exception) {
-                null
-              }) ?: 512
-            }
-            .first()
+          try {
+            dataStore.data
+              .map {
+                (try {
+                  it[MaxImageCacheSizeKey]
+                } catch (e: Exception) {
+                  null
+                }) ?: 512
+              }
+              .first()
+          } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Timber.e(e, "Failed reading MaxImageCacheSizeKey for ImageLoader; using 512MB default")
+            512
+          }
         }
     return ImageLoader.Builder(this)
       .apply {

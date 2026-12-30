@@ -980,31 +980,20 @@ private fun OnlinePlaylistHeader(
               // Cover every song, not only the pages loaded so far.
               val allSongs = loadAllSongs()
               val downloads = downloadUtil.downloads.value
-              val missingSongs =
-                allSongs.filter { song -> !DownloadUtil.hasDownload(song.id, downloads) }
-              if (missingSongs.isNotEmpty()) {
-                missingSongs.forEach { song ->
-                  val downloadRequest =
-                    DownloadRequest.Builder(song.id, song.id.toUri())
-                      .setCustomCacheKey(song.id)
-                      .setData(song.title.toByteArray())
-                      .build()
-                  DownloadService.sendAddDownload(
-                    context,
-                    ExoDownloadService::class.java,
-                    downloadRequest,
-                    false,
-                  )
-                }
+              val hasMissing = allSongs.any { song -> !DownloadUtil.hasDownload(song.id, downloads) }
+              if (hasMissing) {
+                neko.music.app.playback.DownloadHelper.enqueuePlaylistSongItems(
+                  context = context,
+                  downloadUtil = downloadUtil,
+                  playlistName = playlist?.title.orEmpty(),
+                  songs = allSongs,
+                )
               } else {
-                allSongs.forEach { song ->
-                  DownloadService.sendRemoveDownload(
-                    context,
-                    ExoDownloadService::class.java,
-                    song.id,
-                    false,
-                  )
-                }
+                neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+                  context = context,
+                  playlistName = playlist?.title.orEmpty(),
+                  songIds = allSongs.map { it.id },
+                )
               }
             }
           },

@@ -63,6 +63,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.music.innertube.YouTube
 import com.music.innertube.models.IpVersion
@@ -500,6 +501,19 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
 
   private lateinit var mediaSession: MediaLibrarySession
   private var isSessionReleased = false
+  private var selfControllerFuture: ListenableFuture<MediaController>? = null
+
+  private fun releaseSelfController() {
+    selfControllerFuture?.let { future ->
+      try {
+        MediaController.releaseFuture(future)
+      } catch (e: Exception) {
+        Timber.tag(TAG).w(e, "Failed releasing self MediaController future")
+      } finally {
+        selfControllerFuture = null
+      }
+    }
+  }
 
   private fun releaseMediaSessionSafely() {
     if (::mediaSession.isInitialized && !isSessionReleased) {
@@ -759,8 +773,22 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     }
 
     val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
-    val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-    controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
+    val future = MediaController.Builder(this, sessionToken).buildAsync()
+    selfControllerFuture = future
+    future.addListener(
+      {
+        try {
+          if (!future.isCancelled) {
+            future.get()
+          }
+        } catch (_: kotlinx.coroutines.CancellationException) {
+          // Future cancelled during service shutdown.
+        } catch (e: Exception) {
+          Timber.tag(TAG).w(e, "Self MediaController connection failed")
+        }
+      },
+      MoreExecutors.directExecutor(),
+    )
 
     connectivityManager = getSystemService()!!
     connectivityObserver = NetworkConnectivityObserver(this)
@@ -4832,6 +4860,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     } finally {
       fadingLoudnessEnhancer = null
     }
+    releaseSelfController()
     releaseMediaSessionSafely()
     player.removeListener(this)
     player.removeListener(sleepTimer)
@@ -4873,6 +4902,7 @@ class MusicService : MediaLibraryService(), Player.Listener, PlaybackStatsListen
     stopForeground(STOP_FOREGROUND_REMOVE)
     getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
 
+    releaseSelfController()
     releaseMediaSessionSafely()
     stopSelf()
   }

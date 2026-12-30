@@ -45,9 +45,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -79,6 +81,7 @@ import androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
 import androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
 import androidx.media3.exoplayer.offline.Download.STATE_QUEUED
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import com.music.innertube.YouTube
 import com.music.innertube.models.AlbumItem
@@ -743,7 +746,7 @@ fun AlbumGridItem(
     badges = badges,
     thumbnailContent = {
       val database = LocalDatabase.current
-      val playerConnection = LocalPlayerConnection.current ?: return@GridItem
+      val playerConnection = LocalPlayerConnection.current
       val scope = rememberCoroutineScope()
 
       ItemThumbnail(
@@ -756,6 +759,7 @@ fun AlbumGridItem(
       AlbumPlayButton(
         visible = !isActive,
         onClick = {
+          if (playerConnection == null) return@AlbumPlayButton
           scope.launch {
             val albumWithSongs =
               withContext(Dispatchers.IO) { database.albumWithSongs(album.id).firstOrNull() }
@@ -1238,7 +1242,7 @@ fun YouTubeGridItem(
     badges = badges,
     thumbnailContent = {
       val database = LocalDatabase.current
-      val playerConnection = LocalPlayerConnection.current ?: return@GridItem
+      val playerConnection = LocalPlayerConnection.current
       val scope = rememberCoroutineScope()
 
       ItemThumbnail(
@@ -1256,6 +1260,7 @@ fun YouTubeGridItem(
       AlbumPlayButton(
         visible = item is AlbumItem && !isActive,
         onClick = {
+          if (playerConnection == null) return@AlbumPlayButton
           scope.launch(Dispatchers.IO) {
             var albumWithSongs = database.albumWithSongs(item.id).first()
             if (albumWithSongs?.songs.isNullOrEmpty()) {
@@ -1387,24 +1392,43 @@ fun ItemThumbnail(
   forceCrop: Boolean = false
 ) {
   val cropAlbumArt by rememberPreference(CropAlbumArtKey, false)
+  val resolvedUrl = thumbnailUrl?.resize(544, 544)
+  var imageState by remember(resolvedUrl) {
+    mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+  }
 
   Box(
     contentAlignment = Alignment.Center,
-    modifier = modifier.fillMaxSize().aspectRatio(thumbnailRatio).clip(shape)
+    modifier =
+      modifier
+        .fillMaxSize()
+        .aspectRatio(thumbnailRatio)
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
   ) {
     if (albumIndex == null) {
       AsyncImage(
         model =
           ImageRequest.Builder(LocalContext.current)
-            .data(thumbnailUrl?.resize(544, 544))
+            .data(resolvedUrl)
             .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
             .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
             .networkCachePolicy(coil3.request.CachePolicy.ENABLED)
             .build(),
+        onState = { imageState = it },
         contentDescription = null,
         contentScale = if (cropAlbumArt || forceCrop) ContentScale.Crop else ContentScale.Fit,
         modifier = Modifier.fillMaxWidth().clip(shape)
       )
+
+      if (resolvedUrl.isNullOrBlank() || imageState is AsyncImagePainter.State.Error) {
+        Icon(
+          painter = painterResource(R.drawable.music_note),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+          modifier = Modifier.size(32.dp)
+        )
+      }
     }
 
     if (albumIndex != null) {
@@ -1456,10 +1480,17 @@ fun LocalThumbnail(
   forceCrop: Boolean = false
 ) {
   val cropAlbumArt by rememberPreference(CropAlbumArtKey, false)
+  var imageState by remember(thumbnailUrl) {
+    mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+  }
 
   Box(
     contentAlignment = Alignment.Center,
-    modifier = modifier.aspectRatio(thumbnailRatio).clip(shape)
+    modifier =
+      modifier
+        .aspectRatio(thumbnailRatio)
+        .clip(shape)
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
   ) {
     AsyncImage(
       model =
@@ -1469,10 +1500,20 @@ fun LocalThumbnail(
           .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
           .networkCachePolicy(coil3.request.CachePolicy.ENABLED)
           .build(),
+      onState = { imageState = it },
       contentDescription = null,
       contentScale = if (cropAlbumArt || forceCrop) ContentScale.Crop else ContentScale.Fit,
       modifier = Modifier.fillMaxSize()
     )
+
+    if (thumbnailUrl.isNullOrBlank() || imageState is AsyncImagePainter.State.Error) {
+      Icon(
+        painter = painterResource(R.drawable.music_note),
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.size(32.dp)
+      )
+    }
 
     AnimatedVisibility(visible = isActive, enter = fadeIn(tween(500)), exit = fadeOut(tween(500))) {
       Box(

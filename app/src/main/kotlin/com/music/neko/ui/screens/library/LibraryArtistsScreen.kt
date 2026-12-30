@@ -95,7 +95,6 @@ fun LibraryArtistsScreen(
     rememberEnumPreference(ArtistSortTypeKey, ArtistSortType.CREATE_DATE)
   val (sortDescending, onSortDescendingChange) = rememberPreference(ArtistSortDescendingKey, true)
   val gridItemSize by rememberEnumPreference(GridItemsSizeKey, GridItemSize.BIG)
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
 
   val filterContent =
     @Composable {
@@ -125,12 +124,6 @@ fun LibraryArtistsScreen(
         )
       }
     }
-
-  LaunchedEffect(Unit) {
-    if (ytmSync) {
-      withContext(Dispatchers.IO) { viewModel.sync() }
-    }
-  }
 
   val artists by viewModel.allArtists.collectAsState()
 

@@ -137,8 +137,7 @@ fun HistoryScreen(
 
   val events by viewModel.events.collectAsState()
 
-  val innerTubeCookie by rememberPreference(InnerTubeCookieKey, "")
-  val isLoggedIn = remember(innerTubeCookie) { "SAPISID" in parseCookieString(innerTubeCookie) }
+  val isLoggedIn = false
 
   fun dateAgoToString(dateAgo: DateAgo): String {
     return when (dateAgo) {

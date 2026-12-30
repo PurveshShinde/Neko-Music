@@ -16,28 +16,48 @@ class ExportTaskQueue(
   private val onIdle: () -> Unit,
   private val completionDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
-  private val jobs = ConcurrentHashMap<String, Job>()
+  private data class QueuedExport(
+    val songId: String,
+    val job: Job,
+  )
+
+  private val jobs = ConcurrentHashMap<String, QueuedExport>()
   private val slots = Semaphore(1)
   val isIdle: Boolean get() = jobs.isEmpty()
 
-  fun submit(songId: String, export: suspend () -> Unit): Boolean {
+  fun containsKey(key: String): Boolean = jobs.containsKey(key)
+
+  fun submit(songId: String, export: suspend () -> Unit): Boolean =
+    submit(key = songId, songId = songId, export = export)
+
+  fun submit(key: String, songId: String, export: suspend () -> Unit): Boolean {
     val job = scope.launch(start = CoroutineStart.LAZY) {
       slots.withPermit { export() }
     }
-    if (jobs.putIfAbsent(songId, job) != null) {
+    val entry = QueuedExport(songId = songId, job = job)
+    if (jobs.putIfAbsent(key, entry) != null) {
       job.cancel()
       return false
     }
     job.invokeOnCompletion {
       scope.launch(NonCancellable + completionDispatcher) {
-        if (jobs.remove(songId, job) && jobs.isEmpty()) onIdle()
+        if (jobs.remove(key, entry) && jobs.isEmpty()) onIdle()
       }
     }
     job.start()
     return true
   }
 
+  fun cancelSongs(songIds: Set<String>) {
+    if (songIds.isEmpty()) return
+    jobs.values.forEach { entry ->
+      if (entry.songId in songIds) {
+        entry.job.cancel()
+      }
+    }
+  }
+
   fun cancelAll() {
-    jobs.values.forEach { it.cancel() }
+    jobs.values.forEach { it.job.cancel() }
   }
 }

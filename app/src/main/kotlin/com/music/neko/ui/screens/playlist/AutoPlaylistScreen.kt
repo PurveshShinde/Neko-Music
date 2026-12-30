@@ -160,8 +160,6 @@ fun AutoPlaylistScreen(
 
   val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
 
-  val (ytmSync) = rememberPreference(YtmSyncKey, true)
-
   val likeLength = remember(songs) { songs?.fastSumBy { it.song.duration } ?: 0 }
 
   val playlistId = viewModel.playlist
@@ -211,19 +209,6 @@ fun AutoPlaylistScreen(
 
   var downloadState by remember { mutableIntStateOf(Download.STATE_STOPPED) }
 
-  LaunchedEffect(Unit) {
-    if (ytmSync) {
-      withContext(Dispatchers.IO) {
-        if (playlistType == PlaylistType.LIKE) {
-          viewModel.syncLikedSongs()
-        }
-        if (playlistType == PlaylistType.UPLOADED) {
-          viewModel.syncUploadedSongs()
-        }
-      }
-    }
-  }
-
   LaunchedEffect(songs) {
     mutableSongs.apply {
       clear()
@@ -260,14 +245,11 @@ fun AutoPlaylistScreen(
         TextButton(
           onClick = {
             showRemoveDownloadDialog = false
-            songs!!.forEach { song ->
-              DownloadService.sendRemoveDownload(
-                context,
-                ExoDownloadService::class.java,
-                song.song.id,
-                false,
-              )
-            }
+            neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+              context = context,
+              playlistName = playlist,
+              songIds = songs!!.map { it.song.id },
+            )
           },
         ) {
           Text(text = stringResource(android.R.string.ok))
@@ -730,33 +712,22 @@ private fun AutoPlaylistHeader(
                 onQueue = { playerConnection?.addToQueue(songs.map { it.toMediaItem() }) },
                 onDownload = {
                   val downloads = downloadUtil.downloads.value
-                  val missingSongs =
-                    songs.filter { song -> !DownloadUtil.hasDownload(song.song.id, downloads) }
-                  if (missingSongs.isNotEmpty()) {
-                    missingSongs.forEach { song ->
-                      val downloadRequest =
-                        DownloadRequest.Builder(song.song.id, song.song.id.toUri())
-                          .setCustomCacheKey(song.song.id)
-                          .setData(song.song.title.toByteArray())
-                          .build()
-                      DownloadService.sendAddDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        downloadRequest,
-                        false,
-                      )
-                    }
+                  val hasMissing = songs.any { !DownloadUtil.hasDownload(it.song.id, downloads) }
+                  if (hasMissing) {
+                    neko.music.app.playback.DownloadHelper.enqueuePlaylistSongs(
+                      context = context,
+                      downloadUtil = downloadUtil,
+                      playlistName = name,
+                      songs = songs,
+                    )
                   } else if (downloadState == Download.STATE_COMPLETED) {
                     onShowRemoveDownloadDialog()
                   } else {
-                    songs.forEach { song ->
-                      DownloadService.sendRemoveDownload(
-                        context,
-                        ExoDownloadService::class.java,
-                        song.song.id,
-                        false,
-                      )
-                    }
+                    neko.music.app.playback.DownloadHelper.removePlaylistDownloads(
+                      context = context,
+                      playlistName = name,
+                      songIds = songs.map { it.song.id },
+                    )
                   }
                 },
                 onDismiss = { menuState.dismiss() }

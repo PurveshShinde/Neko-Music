@@ -2,7 +2,9 @@ package neko.music.app.playback
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Uri
 import androidx.core.content.getSystemService
+import androidx.datastore.preferences.core.edit
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -19,10 +21,14 @@ import com.music.innertube.YouTube
 import com.music.innertube.models.IpVersion
 import dagger.hilt.android.qualifiers.ApplicationContext
 import neko.music.app.constants.AudioQuality
+import neko.music.app.constants.AutoBackupDirectoryUriKey
 import neko.music.app.constants.DownloadOnWifiOnlyKey
 import neko.music.app.constants.DownloadQuality
 import neko.music.app.constants.DownloadQualityKey
 import neko.music.app.constants.DownloadWithMetadataKey
+import neko.music.app.constants.ExportDirectoryUriKey
+import neko.music.app.constants.ExportedSongIdsKey
+import neko.music.app.constants.ExportingSongIdsKey
 import neko.music.app.constants.IpVersionKey
 import neko.music.app.db.MusicDatabase
 import neko.music.app.db.entities.FormatEntity
@@ -60,8 +66,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import timber.log.Timber
 
 @Singleton
 class DownloadUtil
@@ -73,6 +82,8 @@ constructor(
   @DownloadCache val downloadCache: SimpleCache,
   @PlayerCache val playerCache: SimpleCache,
 ) {
+  private val appContext = context.applicationContext
+  private val reconcileMutex = Mutex()
   private val connectivityManager = context.getSystemService<ConnectivityManager>()!!
   private val downloadQuality by
     enumPreference(
@@ -84,6 +95,16 @@ constructor(
   private val songUrlCache = ConcurrentHashMap<String, ResolvedStream>()
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val completedExportDispatched = ConcurrentHashMap.newKeySet<String>()
+  private val playlistFoldersBySongId = ConcurrentHashMap<String, String>()
+  private val inFlightDownloads = ConcurrentHashMap.newKeySet<String>()
+
+  fun registerPlaylistDownload(songId: String, subfolderName: String) {
+    val sanitized = DownloadHelper.sanitizeFolderName(subfolderName)
+    if (sanitized.isNotBlank()) {
+      playlistFoldersBySongId[songId] = sanitized
+    }
+  }
 
   val downloads = MutableStateFlow<Map<String, Download>>(emptyMap())
 
@@ -291,12 +312,32 @@ constructor(
                 map.toMutableMap().apply { set(download.request.id, download) }
               }
 
+              val title =
+                runCatching { androidx.media3.common.util.Util.fromUtf8Bytes(download.request.data) }
+                  .getOrNull()
+                  ?.takeIf { it.isNotBlank() }
+                  ?: "Unknown"
+
+              when (download.state) {
+                Download.STATE_QUEUED,
+                Download.STATE_DOWNLOADING -> {
+                  inFlightDownloads.add(download.request.id)
+                  DownloadPromptController.clearUserInitiatedRemoval(download.request.id)
+                  completedExportDispatched.removeAll { it.startsWith("${download.request.id}|") }
+                  DownloadPromptController.onSongDownloadStarted(
+                    songId = download.request.id,
+                    songTitle = title,
+                  )
+                }
+                else -> Unit
+              }
+
               scope.launch {
                 when (download.state) {
                   Download.STATE_COMPLETED -> {
+                    inFlightDownloads.remove(download.request.id)
                     val timestamp = if (download.updateTimeMs > 0) download.updateTimeMs else System.currentTimeMillis()
                     val downloadDate = LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), ZoneOffset.UTC)
-                    val title = runCatching { androidx.media3.common.util.Util.fromUtf8Bytes(download.request.data) }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Unknown"
                     database.withTransaction {
                       val rowId =
                         insert(
@@ -311,10 +352,128 @@ constructor(
                         updateDownloadedInfo(download.request.id, true, downloadDate)
                       }
                     }
+
+                    val playlistFolder = playlistFoldersBySongId.remove(download.request.id)
+                    val dispatchKey = "${download.request.id}|${playlistFolder.orEmpty()}"
+                    // If the user configured a storage folder, verify physical export presence and
+                    // save an MP3 copy into downloads/ (or downloads/<playlist>/).
+                    if (completedExportDispatched.add(dispatchKey)) {
+                      val prefs = context.dataStore.data.first()
+                      val savedExportUri = prefs[ExportDirectoryUriKey].orEmpty()
+                      val savedAutoBackupUri = prefs[AutoBackupDirectoryUriKey].orEmpty()
+                      val targetDirectoryUri = DownloadHelper.resolveStorageDirectoryUri(prefs)
+                      var willExportToStorage = false
+                      if (targetDirectoryUri.isNotBlank()) {
+                        val parsedTargetUri = Uri.parse(targetDirectoryUri)
+                        val targetScheme = parsedTargetUri.scheme.orEmpty().ifBlank { "unknown" }
+                        if (targetScheme != "file") {
+                          val persistedPerm =
+                            runCatching { appContext.contentResolver.persistedUriPermissions }
+                              .getOrNull()
+                              ?.firstOrNull { it.uri == parsedTargetUri }
+                          Timber.d(
+                            "Export target check songId=%s scheme=%s fromExportKey=%s fromBackupKey=%s persistedRead=%s persistedWrite=%s",
+                            download.request.id,
+                            targetScheme,
+                            savedExportUri.isNotBlank(),
+                            savedAutoBackupUri.isNotBlank(),
+                            persistedPerm?.isReadPermission,
+                            persistedPerm?.isWritePermission,
+                          )
+                        } else {
+                          Timber.d(
+                            "Export target check songId=%s scheme=%s fromExportKey=%s fromBackupKey=%s",
+                            download.request.id,
+                            targetScheme,
+                            savedExportUri.isNotBlank(),
+                            savedAutoBackupUri.isNotBlank(),
+                          )
+                        }
+
+                        val dbSong = runCatching { database.song(download.request.id).first() }.getOrNull()
+                        val resolvedTitle = dbSong?.song?.title?.takeIf { it.isNotBlank() } ?: title
+                        val activelyExporting =
+                          AudioExportService.isActivelyExporting(download.request.id, playlistFolder)
+                        val alreadyOnDisk =
+                          if (playlistFolder != null) {
+                            DownloadHelper.isSongSavedInSubfolder(
+                              context = appContext,
+                              targetDirectoryUri = targetDirectoryUri,
+                              subfolderName = playlistFolder,
+                              songId = download.request.id,
+                              songTitle = resolvedTitle,
+                            )
+                          } else {
+                            DownloadHelper.isSongSavedInDownloadsRoot(
+                              context = appContext,
+                              targetDirectoryUri = targetDirectoryUri,
+                              songId = download.request.id,
+                              songTitle = resolvedTitle,
+                            )
+                          }
+                        val userRemoved = DownloadPromptController.isUserInitiatedRemoval(download.request.id)
+                        if (!activelyExporting && !alreadyOnDisk && !userRemoved) {
+                          willExportToStorage = true
+                          val resolvedArtist = dbSong?.artists?.joinToString(", ") { it.name }.orEmpty()
+                          val resolvedAlbum = dbSong?.album?.title ?: dbSong?.song?.albumName.orEmpty()
+                          val resolvedThumb = dbSong?.song?.thumbnailUrl.orEmpty()
+                          AudioExportService.start(
+                            context = context,
+                            songId = download.request.id,
+                            songTitle = resolvedTitle,
+                            songArtist = resolvedArtist,
+                            songAlbum = resolvedAlbum,
+                            artworkUrl = resolvedThumb,
+                            targetDirectoryUri = targetDirectoryUri,
+                            subfolderName = playlistFolder,
+                            notifyPrompt = true,
+                          )
+                        } else {
+                          willExportToStorage = activelyExporting && !userRemoved
+                          Timber.d(
+                            "Skipping AudioExportService dispatch songId=%s activelyExporting=%s alreadyOnDisk=%s userRemoved=%s",
+                            download.request.id,
+                            activelyExporting,
+                            alreadyOnDisk,
+                            userRemoved,
+                          )
+                        }
+                      } else {
+                        Timber.d(
+                          "No export directory URI configured; skipping export for songId=%s",
+                          download.request.id,
+                        )
+                      }
+                      DownloadPromptController.onSongExoDownloadCompleted(
+                        songId = download.request.id,
+                        songTitle = title,
+                        willExportToStorage = willExportToStorage,
+                      )
+                    }
                   }
-                  Download.STATE_FAILED,
-                  Download.STATE_REMOVING -> {
+                  Download.STATE_FAILED -> {
+                    inFlightDownloads.remove(download.request.id)
+                    playlistFoldersBySongId.remove(download.request.id)
+                    completedExportDispatched.removeAll { it.startsWith("${download.request.id}|") }
                     database.updateDownloadedInfo(download.request.id, false, null)
+                    DownloadPromptController.onSongDownloadFailedOrCancelled(
+                      songId = download.request.id,
+                      songTitle = title,
+                      cancelled = false,
+                    )
+                  }
+                  Download.STATE_REMOVING -> {
+                    val wasInFlight = inFlightDownloads.remove(download.request.id)
+                    playlistFoldersBySongId.remove(download.request.id)
+                    completedExportDispatched.removeAll { it.startsWith("${download.request.id}|") }
+                    database.updateDownloadedInfo(download.request.id, false, null)
+                    if (wasInFlight && !DownloadPromptController.isUserInitiatedRemoval(download.request.id)) {
+                      DownloadPromptController.onSongDownloadFailedOrCancelled(
+                        songId = download.request.id,
+                        songTitle = title,
+                        cancelled = true,
+                      )
+                    }
                   }
                   else -> {}
                 }
@@ -325,11 +484,37 @@ constructor(
               downloadManager: DownloadManager,
               download: Download,
             ) {
+              val title =
+                runCatching { androidx.media3.common.util.Util.fromUtf8Bytes(download.request.data) }
+                  .getOrNull()
+                  ?.takeIf { it.isNotBlank() }
+                  ?: "Unknown"
+              val wasInFlight = inFlightDownloads.remove(download.request.id)
+              val wasUserRemoval = DownloadPromptController.isUserInitiatedRemoval(download.request.id)
+              playlistFoldersBySongId.remove(download.request.id)
+              completedExportDispatched.removeAll { it.startsWith("${download.request.id}|") }
               downloads.update { map ->
                 map.toMutableMap().apply { remove(download.request.id) }
               }
+              if (wasInFlight && !wasUserRemoval) {
+                DownloadPromptController.onSongDownloadFailedOrCancelled(
+                  songId = download.request.id,
+                  songTitle = title,
+                  cancelled = true,
+                )
+              }
               scope.launch {
+                DownloadFolderManifest.removeSongRecord(appContext, download.request.id)
                 database.updateDownloadedInfo(download.request.id, false, null)
+                context.dataStore.edit { prefs ->
+                  val updated =
+                    prefs[ExportedSongIdsKey]
+                      .orEmpty()
+                      .split(',')
+                      .map { it.trim() }
+                      .filter { it.isNotBlank() && it != download.request.id }
+                  prefs[ExportedSongIdsKey] = updated.joinToString(",")
+                }
               }
             }
           }
@@ -337,6 +522,7 @@ constructor(
       }
 
   init {
+    DownloadPromptController.init(appContext)
     val result = mutableMapOf<String, Download>()
     downloadManager.downloadIndex.getDownloads().use { cursor ->
       while (cursor.moveToNext()) {
@@ -384,6 +570,50 @@ constructor(
   }
 
   fun getDownload(songId: String): Flow<Download?> = downloads.map { it[songId] }
+
+  /**
+   * Reconciles external downloads in the user's storage folder (`downloads/`). When a playlist
+   * folder or track file was manually deleted via a file manager, removes its in-app download
+   * entries so the UI automatically switches back to showing the Download button.
+   */
+  suspend fun reconcileExternalDownloads() =
+    reconcileMutex.withLock {
+      val prefs = runCatching { appContext.dataStore.data.first() }.getOrNull() ?: return@withLock
+      val targetDirectoryUri = DownloadHelper.resolveStorageDirectoryUri(prefs)
+      if (targetDirectoryUri.isBlank()) return@withLock
+
+      val deletedIds =
+        DownloadFolderManifest.findDeletedExternalDownloads(appContext, targetDirectoryUri)
+      if (deletedIds.isEmpty()) return@withLock
+
+      DownloadPromptController.markUserInitiatedRemoval(deletedIds)
+      AudioExportService.cancelSongs(deletedIds)
+      downloads.update { current ->
+        current.toMutableMap().apply { deletedIds.forEach { remove(it) } }
+      }
+      deletedIds.forEach { songId ->
+        playlistFoldersBySongId.remove(songId)
+        completedExportDispatched.removeAll { it.startsWith("$songId|") }
+        database.updateDownloadedInfo(songId, false, null)
+        runCatching {
+          androidx.media3.exoplayer.offline.DownloadService.sendRemoveDownload(
+            appContext,
+            ExoDownloadService::class.java,
+            songId,
+            false,
+          )
+        }
+      }
+      appContext.dataStore.edit { mutablePrefs ->
+        val updated =
+          mutablePrefs[ExportedSongIdsKey]
+            .orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in deletedIds }
+        mutablePrefs[ExportedSongIdsKey] = updated.joinToString(",")
+      }
+    }
 
   fun release() {
     scope.cancel()

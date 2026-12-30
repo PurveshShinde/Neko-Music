@@ -1,11 +1,13 @@
 package neko.music.app.playback
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
-import androidx.media3.common.util.NotificationUtil
+import androidx.core.content.getSystemService
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
@@ -19,8 +21,19 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 class ExoDownloadService :
-  DownloadService(NOTIFICATION_ID, 1000L, CHANNEL_ID, R.string.downloading, 0) {
+  DownloadService(FOREGROUND_NOTIFICATION_ID_NONE, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL, CHANNEL_ID, R.string.downloading, 0) {
   @Inject lateinit var downloadUtil: DownloadUtil
+
+  override fun onCreate() {
+    super.onCreate()
+    getSystemService<NotificationManager>()?.createNotificationChannel(
+      NotificationChannel(
+        CHANNEL_ID,
+        getString(R.string.downloading),
+        NotificationManager.IMPORTANCE_LOW,
+      )
+    )
+  }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == REMOVE_ALL_PENDING_DOWNLOADS) {
@@ -77,14 +90,16 @@ class ExoDownloadService :
       finalException: Exception?,
     ) {
       if (download.state == Download.STATE_FAILED) {
-        val notification =
-          notificationHelper.buildDownloadFailedNotification(
-            context,
-            R.drawable.error,
-            null,
-            Util.fromUtf8Bytes(download.request.data)
-          )
-        NotificationUtil.setNotification(context, nextNotificationId++, notification)
+        val title =
+          runCatching { Util.fromUtf8Bytes(download.request.data) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: download.request.id
+        DownloadPromptController.onSongDownloadFailedOrCancelled(
+          songId = download.request.id,
+          songTitle = title,
+          cancelled = false,
+        )
       }
     }
   }
