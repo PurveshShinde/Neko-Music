@@ -138,6 +138,27 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;28.2.13676358" || true
 
+      - name: Cache Robolectric Android Runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-runtime-4.14.1-sdk28-33-34-35
+
+      - name: Pre-fetch Robolectric Runtime
+        run: |
+          for ver in "9-robolectric-4913185-2-i7" "13-robolectric-9030017-i7" "14-robolectric-10818077-i7" "15-robolectric-12650502-i7"; do
+            dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$ver"
+            mkdir -p "$dir"
+            for ext in jar pom; do
+              target="$dir/android-all-instrumented-$ver.$ext"
+              if [ ! -s "$target" ]; then
+                curl -fsSL --retry 5 --retry-delay 3 \
+                  "https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$ver/android-all-instrumented-$ver.$ext" \
+                  -o "$target" || true
+              fi
+            done
+          done
+
       - name: Configure CI Memory and Daemon
         run: |
           mkdir -p "$HOME/.gradle"
@@ -171,10 +192,11 @@ jobs:
       - name: Run Unit Tests
         run: |
           chmod +x gradlew
-          if ! ./gradlew :core:testDebugUnitTest :lyrics:testDebugUnitTest :app:testArm64FossDebugUnitTest --no-daemon --no-parallel --stacktrace; then
+          TEST_TASKS=":domain:test :dsp-core:test :metadata:test :canvas:test :innertube:testDebugUnitTest :lrclib:testDebugUnitTest :audio-dsp:testDebugUnitTest :usbaudio:testDebugUnitTest :playback:testFossDebugUnitTest :core:testDebugUnitTest :lyrics:testDebugUnitTest :app:testArm64FossDebugUnitTest"
+          if ! ./gradlew $TEST_TASKS --no-daemon --no-parallel --stacktrace; then
             echo "First unit test attempt failed; clearing local Gradle/KSP/Kotlin build caches and retrying once..."
             rm -rf "$HOME/.gradle/caches/build-cache-"* */build/kspCaches */build/kotlin
-            ./gradlew :core:testDebugUnitTest :lyrics:testDebugUnitTest :app:testArm64FossDebugUnitTest --no-daemon --no-parallel --no-build-cache --rerun-tasks --stacktrace
+            ./gradlew $TEST_TASKS --no-daemon --no-parallel --no-build-cache --rerun-tasks --stacktrace
           fi
 
       - name: Decode Production Keystore
